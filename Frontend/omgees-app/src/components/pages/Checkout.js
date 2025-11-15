@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Gcash from '../images/GcashQR.jpg';
+import { API_HOST } from '../../config';
 
 function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
     const navigate = useNavigate();
