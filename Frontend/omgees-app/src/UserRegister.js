@@ -1,11 +1,9 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import omgeesLogo from './components/images/omgeesLogo.png';
 import { API_HOST } from './config';
 
 function UserRegister() {
-  const navigate = useNavigate();
-  const [step, setStep] = useState('register');
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -14,10 +12,8 @@ function UserRegister() {
     password: '',
     confirmPassword: ''
   });
-  const [verificationCode, setVerificationCode] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  const [loading, setLoading] = useState(false);
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
@@ -63,271 +59,45 @@ function UserRegister() {
     return true;
   };
 
-  // Step 1: Send verification code
+   // Handle form submission for registration -nt
   const handleRegister = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
+  e.preventDefault();
+  setError('');
+  setSuccess('');
 
-    if (!validateForm()) {
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      const response = await fetch(`${API_HOST}/send-verification-code`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: formData.email })
-      });
-      
-      const data = await response.json();
-      
-      if (response.ok) {
-        // ❌ REMOVED: setSentCode(data.code);
-        setStep('verify');
-        setSuccess('Verification code sent to your email!');
-      } else {
-        setError(data.message || 'Failed to send verification code');
-      }
-    } catch (err) {
-      setError('Server error. Please try again later.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Step 2: Verify code and complete registration
-  const handleVerifyAndRegister = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSuccess('');
-
-    if (!verificationCode.trim()) {
-      setError('Please enter the verification code');
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      const verifyResponse = await fetch(`${API_HOST}/verify-code`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          email: formData.email, 
-          code: verificationCode 
-        })
-      });
-
-      const verifyData = await verifyResponse.json();
-
-      if (!verifyResponse.ok || !verifyData.valid) {
-        setError('Invalid verification code. Please try again.');
-        setLoading(false);
-        return;
-      }
-
-      const { confirmPassword, ...submitData } = formData;
-
-      const response = await fetch(`${API_HOST}/signup`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...submitData,
-          user_type: 'customer',
-          status: 'active',
-          verified: true
-        })
-      });
-
-      const data = await response.json();
-      
-      if (data === "Error") {
-        setError('Registration failed. Please try again.');
-      } else {
-        setSuccess('Account created successfully!');
-        setStep('success');
-        setTimeout(() => {
-          navigate('/login');
-        }, 2000);
-      }
-    } catch (err) {
-      setError('Server error. Please try again later.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Resend verification code
-  const handleResendCode = async () => {
-    setError('');
-    setSuccess('');
-    setLoading(true);
-
-    try {
-      const response = await fetch(`${API_HOST}/send-verification-code`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: formData.email })
-      });
-      
-      const data = await response.json();
-      
-      if (response.ok) {
-        // ❌ REMOVED: setSentCode(data.code);
-        setSuccess('New verification code sent to your email!');
-        setVerificationCode('');
-      } else {
-        setError(data.message || 'Failed to resend code');
-      }
-    } catch (err) {
-      setError('Server error. Please try again later.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Success screen
-  if (step === 'success') {
-    return (
-      <div className="container-fluid vh-100 d-flex align-items-center justify-content-center custom-bg-login">
-        <div className="row justify-content-center w-100">
-          <div className="col-12 col-sm-8 col-md-6 col-lg-4">
-            <div className="card shadow-lg border-0 rounded-3" style={{ backgroundColor: 'rgba(255, 255, 255, 0.9)' }}>
-              <div className="card-body p-4 text-center">
-                <div className="mb-4">
-                  <i className="bi bi-check-circle-fill text-success" style={{ fontSize: '4rem' }}></i>
-                </div>
-                <h4 className="text-success mb-3">Registration Successful!</h4>
-                <p className="text-muted mb-4">
-                  Your account has been verified and created successfully.
-                  Redirecting to login...
-                </p>
-                <div className="spinner-border text-success" role="status">
-                  <span className="visually-hidden">Loading...</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+  if (!validateForm()) {
+    return;
   }
 
-  // Verification screen
-  if (step === 'verify') {
-    return (
-      <div className="container-fluid vh-100 d-flex align-items-center justify-content-center custom-bg-login">
-        <div className="row justify-content-center w-100">
-          <div className="col-12 col-sm-8 col-md-6 col-lg-4">
-            <div className="card shadow-lg border-0 rounded-3" style={{ backgroundColor: 'rgba(255, 255, 255, 0.9)' }}>
-              <div className="card-body p-4">
-                <div className="text-center mb-4">
-                  <img src={omgeesLogo} alt="OMGees Logo" width="80" height="80" className="mb-2"/>
-                  <h5 className="mb-2">Verify Your Email</h5>
-                  <p className="text-muted small mb-0">
-                    We've sent a 6-digit verification code to<br/>
-                    <strong>{formData.email}</strong>
-                  </p>
-                  <p className="text-primary small mt-2 mb-0">
-                    <i className="bi bi-info-circle me-1"></i>
-                    Please check your email inbox (and spam folder)
-                  </p>
-                </div>
-                
-                {/* ❌ REMOVED: Demo code display warning box */}
+  // Remove confirmPassword before sending
+  const { confirmPassword, ...submitData } = formData;
 
-                {error && (
-                  <div className="alert alert-danger border-0 py-2 mb-3" role="alert">
-                    <i className="bi bi-exclamation-triangle-fill me-1"></i>
-                    <small>{error}</small>
-                  </div>
-                )}
-
-                {success && (
-                  <div className="alert alert-success border-0 py-2 mb-3" role="alert">
-                    <i className="bi bi-check-circle-fill me-1"></i>
-                    <small>{success}</small>
-                  </div>
-                )}
-
-                <div onSubmit={handleVerifyAndRegister}>
-                  <div className="mb-3">
-                    <label htmlFor="verificationCode" className="form-label fw-semibold small">
-                      Enter Verification Code
-                    </label>
-                    <input
-                      type="text"
-                      className="form-control text-center shadow-sm"
-                      id="verificationCode"
-                      value={verificationCode}
-                      onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="000000"
-                      maxLength="6"
-                      style={{ 
-                        fontSize: '1.5rem',
-                        letterSpacing: '0.5rem',
-                        backgroundColor: '#ffffff'
-                      }}
-                    />
-                    <small className="text-muted d-block mt-1">
-                      Enter the 6-digit code from your email
-                    </small>
-                  </div>
-
-                  <button
-                    onClick={handleVerifyAndRegister}
-                    className="btn btn-primary btn-lg w-100 rounded-pill fw-semibold mb-2"
-                    disabled={loading || verificationCode.length !== 6}
-                    style={{ fontSize: '0.9rem' }}
-                  >
-                    {loading ? (
-                      <>
-                        <span className="spinner-border spinner-border-sm me-2" role="status"></span>
-                        Verifying...
-                      </>
-                    ) : (
-                      <>
-                        <i className="bi bi-check-circle me-2"></i>
-                        Verify & Create Account
-                      </>
-                    )}
-                  </button>
-
-                  <div className="text-center small mb-0">
-                    <button
-                      type="button"
-                      className="btn btn-link text-decoration-none small"
-                      onClick={handleResendCode}
-                      disabled={loading}
-                    >
-                      <i className="bi bi-arrow-clockwise me-1"></i>
-                      Didn't receive code? Resend
-                    </button>
-                  </div>
-                </div>
-
-                <p className="text-center small mb-0">
-                  <button
-                    type="button"
-                    className="btn btn-link text-decoration-none small"
-                    onClick={() => setStep('register')}
-                  >
-                    <i className="bi bi-arrow-left me-1"></i>
-                    Back to Registration
-                  </button>
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+  try {
+    const response = await fetch(`${API_HOST}/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(submitData)
+    });
+    const data = await response.json();
+    if (data === "Error") {
+      setError('Registration failed. Please try again.');
+    } else {
+      setSuccess('Account created successfully! You can now sign in.');
+      setFormData({
+        name: '',
+        email: '',
+        phone: '',
+        address: '',
+        password: '',
+        confirmPassword: '',
+        user_type: 'customer',
+        status: 'active'
+      });
+    }
+  } catch (err) {
+    setError('Server error. Please try again later.');
   }
-
-  // Registration form main screen
+};
   return (
     <div className="container-fluid vh-100 d-flex align-items-center justify-content-center custom-bg-login">
       <div className="row justify-content-center w-100">
@@ -353,7 +123,7 @@ function UserRegister() {
                 </div>
               )}
 
-              <div onSubmit={handleRegister}>
+              <form onSubmit={handleRegister}>
                 <div className="mb-2">
                   <label htmlFor="name" className="form-label fw-semibold small">
                     <i className="bi bi-person me-1"></i>Full Name
@@ -479,24 +249,14 @@ function UserRegister() {
                 </div>
 
                 <button 
-                  onClick={handleRegister}
-                  className="btn btn-primary btn-lg w-100 rounded-pill fw-semibold mb-2"
-                  disabled={loading}
+                  type="submit" 
+                  className="btn btn-success btn-lg w-100 rounded-pill fw-semibold mb-2"
                   style={{ fontSize: '0.9rem' }}
                 >
-                  {loading ? (
-                    <>
-                      <span className="spinner-border spinner-border-sm me-2" role="status"></span>
-                      Sending Code...
-                    </>
-                  ) : (
-                    <>
-                      <i className="bi bi-person-plus me-2"></i>
-                      Verify Email & Register
-                    </>
-                  )}
+                  <i className="bi bi-person-plus me-2"></i>
+                  Create Account
                 </button>
-              </div>
+              </form>
 
               <p className="text-center small mb-0">Already have an account? 
                 <Link to="/login" className="link-primary link-offset-2 link-underline-opacity-25 link-underline-opacity-100-hover"> Sign in</Link>
