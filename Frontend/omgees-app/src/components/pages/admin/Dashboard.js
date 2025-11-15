@@ -2,6 +2,7 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import ComposedChart from './charts/ComposedChart';
 import axios from 'axios';
+import { API_HOST } from '../../../config';
 
 function Dashboard({ user, onLogout, activities = [], orders = [], inventory = [] }) {
   const [dborders, setdbOrders] = useState(orders);
@@ -13,10 +14,10 @@ function Dashboard({ user, onLogout, activities = [], orders = [], inventory = [
 
   // Fetch latest orders and inventory from backend
   useEffect(() => {
-    axios.get('https://omgeees-deployment.onrender.com/manage-orders').then(res => setdbOrders(res.data));
-    axios.get('https://omgeees-deployment.onrender.com/inventory').then(res => setdbInventory(res.data));
+    axios.get(`${API_HOST}/manage-orders`).then(res => setdbOrders(res.data));
+    axios.get(`${API_HOST}/inventory`).then(res => setdbInventory(res.data));
     // for the activity log -nt
-    // axios.get('http://localhost:5000/activities').then(res => setActivities(res.data));
+    // axios.get(`${API_HOST}/activities`).then(res => setActivities(res.data));
   }, []);
 
   useEffect(() => {

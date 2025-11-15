@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import omgeesLogo from './components/images/omgeesLogo.png';
+import { API_HOST } from './config';
 
 function UserRegister() {
   const [formData, setFormData] = useState({
@@ -72,7 +73,7 @@ function UserRegister() {
   const { confirmPassword, ...submitData } = formData;
 
   try {
-    const response = await fetch('https://omgeees-deployment.onrender.com/signup', {
+    const response = await fetch(`${API_HOST}/signup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(submitData)

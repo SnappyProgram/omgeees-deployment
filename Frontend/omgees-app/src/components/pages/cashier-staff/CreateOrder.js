@@ -1,5 +1,6 @@
 import React, { useState, useMemo} from 'react';
 import axios from 'axios';
+import { API_HOST } from '../../../config';
 import useInventory from '../../../components/hooks/useInventory';
 
 function CreateOrder({ user, onOrderComplete }) {
@@ -122,7 +123,7 @@ function CreateOrder({ user, onOrderComplete }) {
     console.log('📦 Submitting order:', orderData);
 
     try {
-      const response = await axios.post('http://localhost:5000/add-order', orderData);
+      const response = await axios.post(`${API_HOST}/add-order`, orderData);
       
       if (response.data.success) {
         console.log('✅ Order created successfully:', response.data.orderNumber);
@@ -130,7 +131,7 @@ function CreateOrder({ user, onOrderComplete }) {
         
         // Log activity
         try {
-          await axios.post('http://localhost:5000/activity-log', {
+          await axios.post(`${API_HOST}/activity-log`, {
             activity: 'Created In-Store Order',
             user: user?.email || 'cashier@store.com',
             type: 'order',

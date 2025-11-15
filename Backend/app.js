@@ -7,13 +7,16 @@ const path = require('path');
 const app = express();
 app.use(express.json());
 
-// Enable CORS for Vercel frontend
+// Enable CORS for Render and Vercel frontends
 const cors = require('cors');
 app.use(cors({
   origin: [
-    'http://localhost:3000',           // Local development
-    'https://omgees-app.vercel.app',   // Replace with your Vercel URL
-    /\.vercel\.app$/                   // Allow all Vercel preview deployments
+    'http://localhost:3000',                              // Local development
+    'http://localhost:5000',                              // Local backend
+    'https://omgeees-deployment.onrender.com',            // Render production
+    'https://omgees-app.vercel.app',                      // Vercel (if still used)
+    /\.onrender\.com$/,                                   // Allow all Render deployments
+    /\.vercel\.app$/                                      // Allow all Vercel preview deployments
   ],
   credentials: true
 }));

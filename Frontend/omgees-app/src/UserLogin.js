@@ -6,6 +6,7 @@ import omgeesLogo from './components/images/omgeesLogo.png';
 // Import useNavigate for navigation after login -nt
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import { API_HOST } from './config';
 
 
 function UserLogin() {
@@ -24,7 +25,7 @@ function UserLogin() {
     setError('');
 
     try {
-      const res = await axios.post('https://omgeees-deployment.onrender.com/login', {
+      const res = await axios.post(`${API_HOST}/login`, {
         email: email,
         password: password
       });
