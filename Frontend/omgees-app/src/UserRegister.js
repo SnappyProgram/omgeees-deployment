@@ -17,10 +17,20 @@ function UserRegister() {
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [name]: value
-    }));
+    
+    // Only allow numbers for phone field
+    if (name === 'phone') {
+      const numbersOnly = value.replace(/[^0-9]/g, '');
+      setFormData(prev => ({
+        ...prev,
+        [name]: numbersOnly
+      }));
+    } else {
+      setFormData(prev => ({
+        ...prev,
+        [name]: value
+      }));
+    }
   };
 
   const validateForm = () => {
@@ -38,6 +48,10 @@ function UserRegister() {
     }
     if (!formData.phone.trim()) {
       setError('Phone number is required');
+      return false;
+    }
+    if (!/^\d{10,15}$/.test(formData.phone)) {
+      setError('Phone number must be 10-15 digits');
       return false;
     }
     if (!formData.address.trim()) {
@@ -176,7 +190,10 @@ function UserRegister() {
                       name="phone"
                       value={formData.phone}
                       onChange={handleInputChange}
-                      placeholder="+63 912 345 6789"
+                      placeholder="639123456789"
+                      maxLength="15"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
                       style={{ 
                         fontSize: '0.875rem',
                         backgroundColor: '#ffffff',
