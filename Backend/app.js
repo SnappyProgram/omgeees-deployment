@@ -7,58 +7,35 @@ const path = require('path');
 const app = express();
 app.use(express.json());
 
-// Enable CORS
+// Enable CORS for Vercel frontend
 const cors = require('cors');
-app.use(cors());
+app.use(cors({
+  origin: [
+    'http://localhost:3000',           // Local development
+    'https://omgees-app.vercel.app',   // Replace with your Vercel URL
+    /\.vercel\.app$/                   // Allow all Vercel preview deployments
+  ],
+  credentials: true
+}));
 
 // Serve static files from the uploads directory
 app.use('/uploads', express.static('public/uploads'));
 
 // database connection with auto-reconnect handler
-let db;
-let reconnectAttempts = 0;
-const MAX_RECONNECT_DELAY = 30000; // max 30 seconds between retries
 const dbConfig = {
     host: process.env.DB_HOST || 'localhost',
+    port: process.env.DB_PORT ? Number(process.env.DB_PORT) : 3306,
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'omgees-app'
+    database: process.env.DB_NAME || 'omgees-test',
+    connectTimeout: 10000
 };
 
-function handleDisconnect() {
-    db = mysql.createConnection(dbConfig);
+const db = mysql.createPool({
+    ...dbConfig,
+    connectionLimit: 10
+});
 
-    db.connect((err) => {
-        if (err) {
-            console.error('[DB] Connection error:', err.message || err.code);
-            reconnectAttempts++;
-            // Exponential backoff with max cap: 2s, 4s, 8s, ... up to 30s
-            const delay = Math.min(1000 * Math.pow(2, Math.min(reconnectAttempts - 1, 4)), MAX_RECONNECT_DELAY);
-            console.log(`[DB] Retrying in ${delay}ms (attempt ${reconnectAttempts})...`);
-            setTimeout(handleDisconnect, delay);
-        } else {
-            console.log('[DB] ✓ Connected to the database');
-            reconnectAttempts = 0; // Reset on successful connection
-        }
-    });
-
-    // If the connection is lost after being established, try to reconnect
-    db.on('error', (err) => {
-        console.error('[DB] Connection error event:', err.code || err.message);
-        if (err.code === 'PROTOCOL_CONNECTION_LOST' || err.code === 'ECONNREFUSED' || err.fatal) {
-            console.log('[DB] Detected fatal error, attempting reconnect...');
-            reconnectAttempts++;
-            const delay = Math.min(1000 * Math.pow(2, Math.min(reconnectAttempts - 1, 4)), MAX_RECONNECT_DELAY);
-            setTimeout(handleDisconnect, delay);
-        } else {
-            console.error('[DB] Non-fatal error:', err);
-            throw err;
-        }
-    });
-}
-
-// Initialize connection
-handleDisconnect();
 
 // Image upload configuration
 const storage = multer.diskStorage({
