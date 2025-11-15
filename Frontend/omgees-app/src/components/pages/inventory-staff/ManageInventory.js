@@ -1,89 +1,49 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import RestockInventory from './RestockInventory';
-import axios from 'axios';
+import useInventory from '../../../components/hooks/useInventory';
+import * as XLSX from 'xlsx';
 
-const defaultInventory = []; // Empty array as default
-
-function ManageInventory({user, onInventoryUpdate, initialInventory = [], onInitialLoad}) {
+function ManageInventory({ user, onInventoryUpdate, initialInventory = [], onInitialLoad }) {
   const [stockFilter, setStockFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [supplierFilter, setSupplierFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('active'); // New filter for active/archived
+  const [statusFilter, setStatusFilter] = useState('all');
   const [selectedProduct, setSelectedProduct] = useState(null);
-  
-  
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
-  const [archivingProduct, setArchivingProduct] = useState(null); // Renamed from restockingProduct
+  const [archivingProduct, setArchivingProduct] = useState(null);
+  const [showExportConfirm, setShowExportConfirm] = useState(false);
 
-  const [inventory, setInventory] = useState(() => {
-    // Initialize with initialInventory if available, otherwise use defaultInventory
-    return initialInventory.length > 0 ? initialInventory : defaultInventory;
-  });
+  const { inventory, isLoading, error,setError,refreshInventory,updateInventory,} = useInventory(true); 
 
-// Fetch inventory from backend on component mount -nt
-   useEffect(() => {
-  axios.get('http://localhost:5000/inventory')
-    .then(response => {
-      console.log('Fetched inventory:', response.data);
-      if (response.data && Array.isArray(response.data)) {
-        // Normalize each product
-        const normalized = response.data.map(product => ({
-          id: product.product_id,
-          baseProductId: product.base_product_id ?? product.product_id ?? 0,
-          name: product.product_name ?? "",
-          category: product.product_category ?? "",
-          variant: product.product_variant ?? "",
-          image: product.image ?? "https://via.placeholder.com/150",
-          description: product.product_description ?? "",
-          supplier: product.product_supplier ?? "",
-          stock: product.product_totalstock ?? 0,
-          sold: product.product_totalsold ?? 0,
-          lowStockThreshold: product.lowStockThreshold ?? 10,
-          status: product.product_status ?? "Active Only",
-          price: product.product_price ?? 0,
-          lastRestocked: product.last_restocked ?? new Date().toISOString(),
-        }));
-        setInventory(normalized);
-      }
-    })
-    .catch(error => {
-      console.error('Error fetching inventory data:', error);
+  //Generate Excel File
+  const exportToExcel = () => {
+    const excelData = inventory.map(item => {
+      const stockStatus = getStockStatus(item.stock, item.lowStockThreshold);
+      return {
+        'Product ID': item.id,
+        'Product Name': item.name,
+        'Category': item.category,
+        'Price (₱)': item.price,
+        'Stock': item.stock,
+        'Low Stock Threshold': item.lowStockThreshold,
+        'Stock Status': stockStatus.status,
+        'Sold': item.sold,
+        'Status': item.status
+      };
     });
-  }, []);
 
-  // Fixed useEffect to handle inventory synchronization without infinite loops
-  useEffect(() => {
-    if (initialInventory.length > 0) {
-      // Only update if the inventory has actually changed
-      const currentIds = inventory.map(item => item.id).sort().join(',');
-      const newIds = initialInventory.map(item => item.id).sort().join(',');
-      
-      if (currentIds !== newIds) {
-        setInventory(initialInventory);
-      }
-    }
-  }, [initialInventory, inventory]);
-
-  // Clean up modal states when user changes
-  useEffect(() => {
-    return () => {
-      setSelectedProduct(null);
-      setEditingProduct(null);
-      setArchivingProduct(null);
-    };
-  }, [user]);
-
-  useEffect(() => {
-  // Only run if currentInventory is empty and we have default data
-  if (initialInventory.length === 0 && defaultInventory.length > 0 && onInitialLoad) {
-    onInitialLoad(defaultInventory);
-  }
-  }, [initialInventory.length, onInitialLoad]);
+    const worksheet = XLSX.utils.json_to_sheet(excelData);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Inventory');
+    
+    const date = new Date().toISOString().split('T')[0];
+    XLSX.writeFile(workbook, `Inventory_${date}.xlsx`);
+    setShowExportConfirm(false);
+  };
 
   const handleInventoryChange = (updatedInventory) => {
-    setInventory(updatedInventory);
-    // Call parent update function directly instead of through useEffect
+    updateInventory(updatedInventory);
     if (onInventoryUpdate) {
       onInventoryUpdate(updatedInventory);
     }
@@ -118,13 +78,20 @@ function ManageInventory({user, onInventoryUpdate, initialInventory = [], onInit
     return inventory.filter(product => {
       const categoryMatch = categoryFilter === 'all' || product.category === categoryFilter;
       const supplierMatch = supplierFilter === 'all' || product.supplier === supplierFilter;
-      const statusMatch = statusFilter === 'all' || product.status === statusFilter;
+      
+      // Stock status filter based on threshold
+      const stockStatus = getStockStatus(product.stock, product.lowStockThreshold);
+      const statusMatch = 
+        statusFilter === 'all' ||
+        (statusFilter === 'in-stock' && stockStatus.status === 'In Stock') ||
+        (statusFilter === 'medium-stock' && stockStatus.status === 'Medium Stock') ||
+        (statusFilter === 'low-stock' && stockStatus.status === 'Low Stock') ||
+        (statusFilter === 'out-of-stock' && stockStatus.status === 'Out of Stock');
       
       if (stockFilter === 'all') {
         return categoryMatch && supplierMatch && statusMatch;
       }
       
-      const stockStatus = getStockStatus(product.stock, product.lowStockThreshold);
       const stockLevelMatch = 
         (stockFilter === 'normal' && stockStatus.status === 'In Stock') ||
         (stockFilter === 'low' && (stockStatus.status === 'Low Stock' || stockStatus.status === 'Medium Stock')) ||
@@ -138,7 +105,7 @@ function ManageInventory({user, onInventoryUpdate, initialInventory = [], onInit
     setStockFilter('all');
     setCategoryFilter('all');
     setSupplierFilter('all');
-    setStatusFilter('active');
+    setStatusFilter('all');
   };
 
   // Memoized product summary to prevent expensive recalculations
@@ -247,15 +214,17 @@ function ManageInventory({user, onInventoryUpdate, initialInventory = [], onInit
         </select>
       </div>
       <div className="col-md-2">
-        <label className="form-label fw-semibold">Status</label>
+        <label className="form-label fw-semibold">Stock Status</label>
         <select 
           className="form-select"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >
-          <option value="all">All Products</option>
-          <option value="active">Active Only</option>
-          <option value="inactive">Archived Only</option>
+          <option value="all">All Stock Status</option>
+          <option value="in-stock">In Stock</option>
+          <option value="medium-stock">Medium Stock</option>
+          <option value="low-stock">Low Stock</option>
+          <option value="out-of-stock">Out of Stock</option>
         </select>
       </div>
       <div className="col-md-4">
@@ -264,8 +233,18 @@ function ManageInventory({user, onInventoryUpdate, initialInventory = [], onInit
             <i className="bi bi-arrow-clockwise"></i> Reset
           </button>
           <div className="ms-auto d-flex gap-1">
-            <span className="badge bg-success">{inventory.filter(p => p.status === 'active').length} Active</span>
-            <span className="badge bg-secondary">{inventory.filter(p => p.status === 'inactive').length} Archived</span>
+            <span className="badge bg-success">
+              {inventory.filter(p => getStockStatus(p.stock, p.lowStockThreshold).status === 'In Stock').length} In Stock
+            </span>
+            <span className="badge bg-warning">
+              {inventory.filter(p => {
+                const status = getStockStatus(p.stock, p.lowStockThreshold).status;
+                return status === 'Low Stock' || status === 'Medium Stock';
+              }).length} Low/Medium
+            </span>
+            <span className="badge bg-danger">
+              {inventory.filter(p => getStockStatus(p.stock, p.lowStockThreshold).status === 'Out of Stock').length} Out of Stock
+            </span>
           </div>
         </div>
       </div>
@@ -476,7 +455,7 @@ function ManageInventory({user, onInventoryUpdate, initialInventory = [], onInit
                                     <i className="fas fa-archive"></i>
                                   </button>
                                   <button 
-                                    className="btn btn-xs btn-outline-primary"
+                                    className="btn btn-xs btn-outline-warning"
                                     onClick={() => {
                                       setEditingProduct(variant);
                                       setSelectedProduct(null);
@@ -509,7 +488,7 @@ function ManageInventory({user, onInventoryUpdate, initialInventory = [], onInit
               </div>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn btn-secondary" onClick={() => setSelectedProduct(null)}>
+              <button type="button" className="btn btn-outline-success" onClick={() => setSelectedProduct(null)}>
                 Close
               </button>
             </div>
@@ -520,6 +499,36 @@ function ManageInventory({user, onInventoryUpdate, initialInventory = [], onInit
   };
 
   return (
+    <>
+    {isLoading && (
+      <div className="position-fixed top-0 end-0 m-3" style={{ zIndex: 9999 }}>
+        <div className="alert alert-info alert-dismissible fade show shadow-sm" role="alert">
+          <div className="d-flex align-items-center">
+            <div className="spinner-border spinner-border-sm me-2" role="status">
+              <span className="visually-hidden">Loading...</span>
+            </div>
+            <strong>Loading inventory...</strong>
+          </div>
+        </div>
+      </div>
+    )}
+
+    {/* Show error state with dismiss button */}
+    {error && (
+      <div className="position-fixed top-0 end-0 m-3" style={{ zIndex: 9999 }}>
+        <div className="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
+          <i className="fas fa-exclamation-circle me-2"></i>
+          <strong>Error:</strong> {error}
+          <button 
+            type="button" 
+            className="btn-close" 
+            onClick={() => setError(null)}
+            aria-label="Close"
+          ></button>
+        </div>
+      </div>
+    )}
+    
     <div className="container-fluid bg-light min-vh-100">
       <div className="container py-5">
         <div className="row">
@@ -535,6 +544,9 @@ function ManageInventory({user, onInventoryUpdate, initialInventory = [], onInit
                     <span className="badge bg-info">{filteredProducts.length} total variants</span>
                     <button className="btn btn-success btn-sm" onClick={() => setShowAddModal(true)}>
                       <i className="fas fa-plus me-1"></i>Add Product
+                    </button>
+                    <button className="btn btn-success" onClick={() => setShowExportConfirm(true)}>
+                      <i className="fas fa-file-excel me-2"></i>Export to Excel
                     </button>
                   </div>
                 </div>
@@ -565,6 +577,53 @@ function ManageInventory({user, onInventoryUpdate, initialInventory = [], onInit
       {/* For Product Details to show */}
       <ProductDetailsModal />
       
+      {/* Export Confirmation Modal */}
+      {showExportConfirm && (
+        <div className="modal show d-block" style={{backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050}}>
+          <div className="modal-dialog modal-dialog-centered">
+            <div className="modal-content">
+              <div className="modal-header">
+                <h5 className="modal-title">
+                  <i className="fas fa-file-excel text-success me-2"></i>
+                  Export Inventory to Excel
+                </h5>
+                <button 
+                  type="button" 
+                  className="btn-close" 
+                  onClick={() => setShowExportConfirm(false)}
+                ></button>
+              </div>
+              <div className="modal-body">
+                <p className="mb-2">
+                  You are about to export <strong>{inventory.length} products</strong> to an Excel file.
+                </p>
+                <p className="text-muted mb-0">
+                  <i className="fas fa-info-circle me-1"></i>
+                  The file will include product details, stock levels, and stock status.
+                </p>
+              </div>
+              <div className="modal-footer">
+                <button 
+                  type="button" 
+                  className="btn btn-secondary" 
+                  onClick={() => setShowExportConfirm(false)}
+                >
+                  Cancel
+                </button>
+                <button 
+                  type="button" 
+                  className="btn btn-success" 
+                  onClick={exportToExcel}
+                >
+                  <i className="fas fa-download me-2"></i>
+                  Export Now
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      
       {/* Archive Modal (formerly RestockInventory) */}
       <RestockInventory 
         inventory={inventory}
@@ -575,8 +634,10 @@ function ManageInventory({user, onInventoryUpdate, initialInventory = [], onInit
         setEditingProduct={setEditingProduct}
         selectedProduct={archivingProduct}
         setSelectedProduct={setArchivingProduct}
+        onProductAdded={refreshInventory}
       />
     </div>
+  </>
   );
 }
 

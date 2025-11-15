@@ -1,43 +1,43 @@
-import React, { useState, useEffect } from 'react';
-import axios from 'axios';
+import React, { useState, useMemo } from 'react';
+import useInventory from '../../../components/hooks/useInventory';
 
 function Ingredients({ cartItems = [], onUpdateCart }) {
-  const [products, setProducts] = useState([]); // <-- Add this
+  const { inventory, isLoading, error } = useInventory(true);
+  
   const [displayedProducts, setDisplayedProducts] = useState([]);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedVariant, setSelectedVariant] = useState(null);
   const [showModal, setShowModal] = useState(false);
 
-useEffect(() => {
-  axios.get('http://localhost:5000/ingredients')
-    .then(res => {
-      if (Array.isArray(res.data)) {
-        // Normalize backend fields to frontend fields
-        const normalized = res.data.map(product => ({
-          id: product.product_id,
-          name: product.product_name,
-          price: product.product_price ?? 0,
-          count: product.product_totalstock ?? 0,
-          sold: product.product_totalsold ?? 0,
-          image: product.image ?? "https://via.placeholder.com/150",
-          description: product.product_description ?? "",
-          variants: [
-            {
-              id: product.product_id,
-              size: product.product_variant ?? "Default",
-              price: product.product_price ?? 0,
-              count: product.product_totalstock ?? 0,
-            }
-          ]
-        }));
-        setProducts(normalized);
-        setDisplayedProducts(normalized.slice(0, 6));
-      }
-    })
-    .catch(err => {
-      console.error('Failed to load ingredients:', err);
-    });
-}, []);
+  const products = useMemo(() => {
+    return inventory
+      .filter(item => 
+        (item.status === 'In Stock' || item.status === 'active') && 
+        item.stock > 0 &&
+        item.category === 'ingredients' // Filter for ingredients only
+      )
+      .map(item => ({
+        id: item.id,
+        name: item.name,
+        price: item.price,
+        count: item.stock,
+        sold: item.sold,
+        image: item.image,
+        description: item.description,
+        variants: [
+          {
+            id: item.id,
+            size: item.size || item.variant || "Default",
+            price: item.price,
+            count: item.stock,
+          }
+        ]
+      }));
+  }, [inventory]);
+
+  React.useEffect(() => {
+    setDisplayedProducts(products.slice(0, 6));
+  }, [products]);
 
   const loadMoreProducts = () => {
     const currentCount = displayedProducts.length;
@@ -47,7 +47,7 @@ useEffect(() => {
 
   const openProductModal = (product) => {
     setSelectedProduct(product);
-    setSelectedVariant(product.variants[0]); // Set default variant
+    setSelectedVariant(product.variants[0]); 
     setShowModal(true);
   };
 
@@ -71,7 +71,6 @@ useEffect(() => {
       (variant ? item.selectedVariant?.id === variant.id : !item.selectedVariant)
     );
     
-    // Check stock availability
     const availableStock = variant ? variant.count : product.count;
     const currentCartQuantity = existingItem ? existingItem.quantity : 0;
     
@@ -92,7 +91,6 @@ useEffect(() => {
       updatedCart = [...cartItems, { ...productToAdd, quantity: 1 }];
     }
     
-    // Use the parent's update function
     if (onUpdateCart) {
       onUpdateCart(updatedCart);
     }
@@ -103,10 +101,41 @@ useEffect(() => {
 
   const hasMoreProducts = displayedProducts.length < products.length;
 
-  // Show message if no products available
+  if (isLoading) {
+    return (
+      <div className="container py-3">
+        <div className="row">
+          <div className="col-12 text-center py-5">
+            <div className="card border-0 shadow-sm">
+              <div className="card-body py-5">
+                <i className="fas fa-sync fa-spin display-1 text-primary mb-4"></i>
+                <h2>Loading Ingredients...</h2>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="container py-3">
+        <div className="row">
+          <div className="col-12 text-center py-5">
+            <div className="alert alert-danger">
+              <i className="fas fa-exclamation-triangle me-2"></i>
+              Error loading ingredients: {error}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (products.length === 0) {
     return (
-      <div className="container-fluid py-4 px-4" style={{backgroundColor: '#f8f9fa'}}>
+      <div className="container py-3">
         <div className="row">
           <div className="col-12 text-center py-5">
             <div className="card border-0 shadow-sm">
@@ -123,25 +152,11 @@ useEffect(() => {
   }
 
   return (
-    <div className="container-fluid py-4 px-4" style={{backgroundColor: '#f8f9fa'}}>
+    <div className="container py-3">
       {/* Header */}
       <div className="row mb-4">
         <div className="col-12">
-          <h2 className="mb-3">
-            Ingredients 
-            {cartItems.length > 0 && (
-              <span className="badge bg-primary ms-2">{cartItems.reduce((sum, item) => sum + item.quantity, 0)}</span>
-            )}
-          </h2>
-          <div className="d-flex justify-content-between align-items-center">
-            <p className="text-muted mb-0">{displayedProducts.length} of {products.length} products shown</p>
-            <div className="d-flex gap-2">
-              <select className="form-select form-select-sm" style={{width: 'auto'}}>
-                <option>Price: Low to High</option>
-                <option>Price: High to Low</option>
-              </select>
-            </div>
-          </div>
+          <h2 className="mb-3">Ingredients</h2>
         </div>
       </div>
 
@@ -154,7 +169,6 @@ useEffect(() => {
                  onMouseLeave={(e) => e.currentTarget.style.transform = 'translateY(0)'}
                  onClick={() => openProductModal(product)}>
               
-              {/* Product Image */}
               <div className="position-relative">
                 <img 
                   src={product.image} 
@@ -170,23 +184,18 @@ useEffect(() => {
               </div>
 
               <div className="card-body p-2">
-                {/* Product Name */}
                 <h6 className="card-title text-truncate mb-2" style={{fontSize: '0.85rem'}}>
                   {product.name}
                 </h6>
 
-                {/* Price */}
                 <div className="mb-2">
                   <span className="text-primary fw-bold">₱{product.price.toLocaleString()}</span>
                 </div>
 
-                {/* Sold Count */}
                 <small className="text-muted d-block mb-2">{product.sold} sold</small>
 
-                {/* Available Count */}
                 <small className="text-muted d-block mb-2">{product.count} available</small>
 
-                {/* Action Buttons */}
                 <div className="d-grid gap-1">
                   <button 
                     className="btn btn-outline-primary btn-sm"
@@ -247,7 +256,6 @@ useEffect(() => {
                       <h4 className="text-primary">₱{selectedVariant.price.toLocaleString()}</h4>
                     </div>
 
-                    {/* Variant Selection */}
                     <div className="mb-3">
                       <h6>Size Options</h6>
                       <div className="d-flex flex-wrap gap-2">

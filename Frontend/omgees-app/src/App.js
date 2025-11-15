@@ -1,4 +1,5 @@
-import React, {useState} from 'react';
+import React from 'react';
+import { useState } from 'react';
 import './App.css';
 import { AuthProvider, useAuth } from './Authentication';
 import UserLogin from './UserLogin';
@@ -12,7 +13,7 @@ import Reports from './components/pages/admin/Reports';
 import Maintenance from './components/pages/admin/Maintenance';
 import Navbar from './components/inc/Navbar';
 import Home from './components/pages/Home';
-import Profile from './components/pages/Profile';
+import TrackOrder from './components/pages/TrackOrder';
 import Contact from './components/pages/Contact';
 import Checkout from './components/pages/Checkout';
 import Ingredients from './components/pages/products/Ingredients';
@@ -250,7 +251,7 @@ const logActivity = (activity) => {
   return (
     <div className="App">
       {isAdmin ? (
-        <div className="admin-section">
+        <div className="admin-section ">
           <AdminNavbar user={currentUser} onLogout={logout} />
           <div className="admin-content" style={{ paddingTop: '70px' }}>
             <Routes>
@@ -342,9 +343,11 @@ const logActivity = (activity) => {
       ) : isCustomer ? (
         <div className="customer-section">
           <Navbar user={currentUser} onLogout={logout} cartItems={cartItems} onUpdateCart={handleUpdateCart} />
+          <div className="customer-content" style={{ paddingTop: '70px' }}>
           <Routes>
-            <Route path="/" element={<Home user={currentUser} onLogout={logout} />} />
-            <Route path="/profile" element={<Profile user={currentUser} orders={orders} onOrderUpdate={handleOrderStatusUpdate} />} />
+            <Route path="/" element={<Home user={currentUser} onLogout={logout}cartItems={cartItems}onUpdateCart={handleUpdateCart}/>}/>
+            <Route path="/products/*" element={<Home user={currentUser} onLogout={logout}cartItems={cartItems}onUpdateCart={handleUpdateCart}/>} />
+            <Route path="/track-order" element={<TrackOrder user={currentUser} orders={orders} onOrderUpdate={handleOrderStatusUpdate} />} />
             <Route 
               path="/checkout" 
               element={
@@ -407,6 +410,7 @@ const logActivity = (activity) => {
             <Route path="/*" element={<Navigate to="/" replace />} />
           </Routes>
           <Contact />
+          </div>
         </div>
       ) : (
         <div className="container py-5">

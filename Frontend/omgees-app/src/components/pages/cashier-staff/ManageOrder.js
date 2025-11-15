@@ -9,6 +9,13 @@ function ManageOrder({ user, orders = [], onUpdateOrder }) {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const API_HOST = 'http://localhost:5000';
+
+  const getImageSrc = (img) => {
+  if (!img) return null;
+  if (typeof img === 'string' && img.startsWith('http')) return img;
+  return `${API_HOST}${img}`;
+  };
   
   // helper: always return an array for items (defensive parsing)
 const ensureItemsArray = (items) => {
@@ -64,16 +71,38 @@ const ensureItemsArray = (items) => {
 }, []);
 
 
-  const updateOrderStatus = (orderId, newStatus) => {
-    const updatedOrders = dborders.map(order => 
-      order.orderId === orderId 
-        ? { ...order, status: newStatus }
-        : order
-    );
-    if (onUpdateOrder) {
-      onUpdateOrder(updatedOrders);
+const updateOrderStatus = async (orderId, newStatus) => {
+  console.log('Updating status for:', orderId, 'to:', newStatus);
+  
+  try {
+    const response = await axios.put(`http://localhost:5000/order/${orderId}/status`, {
+      status: newStatus
+    });
+
+    console.log('Backend response:', response.data);
+
+    if (response.data.success) {
+      const updatedOrders = dborders.map(order => {
+        if (order.order_id === orderId || order.orderId === orderId) {
+          console.log('Found matching order, updating status');
+          return { ...order, status: newStatus };
+        }
+        return order;
+      });
+      
+      setDborders(updatedOrders);
+      
+      if (selectedOrder && (selectedOrder.order_id === orderId || selectedOrder.orderId === orderId)) {
+        setSelectedOrder({ ...selectedOrder, status: newStatus });
+      }
+
+      alert(`Order status updated to ${newStatus}!`);
     }
-  };
+  } catch (error) {
+    console.error('Error updating order status:', error);
+    alert('Failed to update order status. Please try again.');
+  }
+};
 
   // Filter logic
   const filteredOrders = dborders.filter(order => {
@@ -97,7 +126,6 @@ const ensureItemsArray = (items) => {
   const getStatusBadge = (status) => {
     const statusConfig = {
       'pending': { bg: 'warning', text: 'Pending' },
-      'processing': { bg: 'info', text: 'Processing' },
       'ready': { bg: 'success', text: 'Ready' },
       'completed': { bg: 'primary', text: 'Completed' },
       'cancelled': { bg: 'danger', text: 'Cancelled' }
@@ -113,14 +141,6 @@ const ensureItemsArray = (items) => {
       day: 'numeric',
     });
   };
-
-  const getStatusCount = (status) => {
-    if (status === 'pending-processing') {
-      return filteredOrders.filter(o => ['pending', 'processing'].includes(o.status)).length;
-    }
-    return filteredOrders.filter(o => o.status === status).length;
-  };
-
   // Render filters
   const renderFilters = () => (
     <div className="row g-3 align-items-end">
@@ -153,7 +173,6 @@ const ensureItemsArray = (items) => {
         >
           <option value="all">All Status</option>
           <option value="pending">Pending</option>
-          <option value="processing">Processing</option>
           <option value="ready">Ready</option>
           <option value="completed">Completed</option>
           <option value="cancelled">Cancelled</option>
@@ -176,37 +195,6 @@ const ensureItemsArray = (items) => {
           <button className="btn btn-outline-danger" onClick={resetFilters}>
             <i className="bi bi-arrow-clockwise"></i> Reset
           </button>
-        </div>
-      </div>
-    </div>
-  );
-
-  const renderSummaryFooter = () => (
-    <div className="card-footer bg-light border-0">
-      <div className="row text-center">
-        <div className="col-md-2">
-          <div className="fw-semibold text-warning">{getStatusCount('pending')}</div>
-          <small className="text-muted">Pending</small>
-        </div>
-        <div className="col-md-2">
-          <div className="fw-semibold text-info">{getStatusCount('processing')}</div>
-          <small className="text-muted">Processing</small>
-        </div>
-        <div className="col-md-2">
-          <div className="fw-semibold text-success">{getStatusCount('ready')}</div>
-          <small className="text-muted">Ready</small>
-        </div>
-        <div className="col-md-2">
-          <div className="fw-semibold text-primary">{getStatusCount('completed')}</div>
-          <small className="text-muted">Completed</small>
-        </div>
-        <div className="col-md-2">
-          <div className="fw-semibold text-danger">{getStatusCount('cancelled')}</div>
-          <small className="text-muted">Cancelled</small>
-        </div>
-        <div className="col-md-2">
-          <div className="fw-semibold text-dark">{filteredOrders.length}</div>
-          <small className="text-muted">Total Shown</small>
         </div>
       </div>
     </div>
@@ -309,10 +297,9 @@ const ensureItemsArray = (items) => {
                         </tr>
                       </thead>
                       <tbody>
-                        {/* made some changes here */}
                         {items.map((item, index) => (
-                            <tr key={item.id || index}>
-                            <td>{item.displayName || item.name}</td>
+                          <tr key={item.id || index}>
+                            <td>{item.product_name || item.name}</td>
                             <td>₱{Number(item.price || 0).toLocaleString()}</td>
                             <td>{Number(item.quantity || 0)}</td>
                             <td>₱{(Number(item.price || 0) * Number(item.quantity || 0)).toLocaleString()}</td>
@@ -351,24 +338,64 @@ const ensureItemsArray = (items) => {
               )}
 
               <div className="row mb-3">
-               <div className="col-12">
-              <h6>Payment Information</h6>
-             <p>
-              <strong>Method:</strong>{" "}
-              {(selectedOrder.payment?.method || '').toUpperCase()}
-             </p>
-                <p>
-                  <strong>Status:</strong>{" "}
-                  {getStatusBadge(selectedOrder.payment?.status || '')}
-                 </p>
-                   {selectedOrder.paymentProof && (
+                <div className="col-12">
+                  <h6>Payment Information</h6>
                   <p>
-                  <strong>Payment Proof:</strong> {selectedOrder.paymentProof}
-                </p>
-                )}
+                    <strong>Method:</strong>{" "}
+                    <span className="badge bg-secondary">
+                      {(selectedOrder.payment?.method || selectedOrder.payment_method || 'cash').toUpperCase()}
+                    </span>
+                  </p>
+                  
+                  {/* Payment Proof Display */}
+                  {(selectedOrder.paymentProof || selectedOrder.payment_proof) ? (
+                    <div className="mt-3">
+                      <strong className="d-block mb-2">
+                        <i className="fas fa-receipt me-2"></i>Payment Proof:
+                      </strong>
+                      <div className="card border">
+                        <div className="card-body p-3">
+                          <div className="text-center mb-2">
+                            <img 
+                              src={getImageSrc(selectedOrder.paymentProof || selectedOrder.payment_proof)} 
+                              alt="Payment proof" 
+                              className="img-fluid rounded border shadow-sm"
+                              style={{ maxWidth: '100%', maxHeight: '400px', objectFit: 'contain' }}
+                              onError={(e) => {
+                                e.currentTarget.src = 'https://via.placeholder.com/400x300?text=Image+Not+Found';
+                              }}
+                            />
+                          </div>
+                          <div className="d-flex gap-2 justify-content-center">
+                            <a 
+                              href={getImageSrc(selectedOrder.paymentProof || selectedOrder.payment_proof)} 
+                              target="_blank" 
+                              rel="noopener noreferrer"
+                              className="btn btn-sm btn-primary"
+                            >
+                              <i className="fas fa-external-link-alt me-1"></i>
+                              View Full Size
+                            </a>
+                          </div>
+                            {(selectedOrder.payment?.referenceNumber || selectedOrder.payment_reference) && (
+                              <p>
+                                <strong>Reference Number:</strong>{" "}
+                                <code className="bg-light p-2 rounded">
+                                  {selectedOrder.payment?.referenceNumber || selectedOrder.payment_reference}
+                                </code>
+                              </p>
+                            )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="alert alert-info mt-2 mb-0">
+                      <i className="fas fa-info-circle me-2"></i>
+                      No payment proof uploaded
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-
               {selectedOrder.notes && (
                 <div className="row">
                   <div className="col-12">
@@ -384,12 +411,11 @@ const ensureItemsArray = (items) => {
                   className="form-select form-select-sm"
                   value={selectedOrder.status}
                   onChange={(e) => {
-                    updateOrderStatus(selectedOrder.orderId, e.target.value);
-                    setSelectedOrder({...selectedOrder, status: e.target.value});
+                      updateOrderStatus(selectedOrder.orderId, e.target.value);
+                      setSelectedOrder({...selectedOrder, status: e.target.value});
                   }}
                 >
                   <option value="pending">Pending</option>
-                  <option value="processing">Processing</option>
                   <option value="ready">Ready</option>
                   <option value="completed">Completed</option>
                   <option value="cancelled">Cancelled</option>
@@ -458,7 +484,7 @@ const ensureItemsArray = (items) => {
                             </td>
                             <td className="text-center">
                               <span className="badge bg-light text-dark">
-                                {order.items.length} item{order.items.length !== 1 ? 's' : ''}
+                                {order.totalQuantity} item{order.totalQuantity !== 1 ? 's' : ''}
                               </span>
                             </td>
                             <td className="text-center">
@@ -492,11 +518,7 @@ const ensureItemsArray = (items) => {
                     </tbody>
                   </table>
                 </div>
-              </div>
-              
-              {/* Summary Footer */}
-              {filteredOrders.length > 0 && renderSummaryFooter()}
-              
+              </div>  
             </div>
           </div>
         </div>

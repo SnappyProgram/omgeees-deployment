@@ -1,81 +1,33 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo} from 'react';
 import axios from 'axios';
+import useInventory from '../../../components/hooks/useInventory';
 
 function CreateOrder({ user, onOrderComplete }) {
-  const [inventory, setInventory] = useState([]);
-   const [cartItems, setCartItems] = useState([]);
+  const {inventory, isLoading, error,refreshInventory} = useInventory(true);
+  const [cartItems, setCartItems] = useState([]);
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [orderNotes, setOrderNotes] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [amountReceived, setAmountReceived] = useState(0);
 
-  // Fetch inventory on component mount
-  useEffect(() => {
-    axios.get('http://localhost:5000/inventory')
-      .then(res => {
-        if (Array.isArray(res.data)) {
-          const normalized = res.data.map(product => ({
-            id: product.product_id ?? product.id,
-            baseProductId: product.id ?? 0,
-            name: product.product_name ?? product.name ?? "",
-            displayName: `${product.product_name ?? product.name ?? ""} (${product.product_variant ?? product.size ?? ""})`,
-            price: product.product_price ?? product.price ?? 0,
-            stock: product.product_totalstock ?? product.stock ?? 0,
-            size: product.product_variant ?? product.size ?? "",
-            category: product.product_category ?? product.category ?? "",
-            image: product.product_image
-  ? `http://localhost:5000/${product.product_image.replace(/^public\//, '').replace(/^\/?uploads\//, 'uploads/')}`
-  : (product.image || "https://via.placeholder.com/150"), 
-            status: product.product_status ?? product.status ?? "In Stock"
-          }));
-          setInventory(normalized);
-        }
-      })
-      .catch(err => {
-        console.error('Failed to load inventory:', err);
-      });
-  }, []);
-
-  const handlePayment = async (orderData) => {
-  try {
-    const response = await fetch('http://localhost:5000/add-order', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(orderData),
-    });
-    const result = await response.json();
-    if (result.success) {
-      // Payment/order recorded successfully
-      // You can show a success message or redirect here
-    } else {
-      // Handle error
-    }
-  } catch (error) {
-    // Handle network or server error
-  }
-};
- 
-
   // Convert inventory to usable products for cashier
   const availableProducts = useMemo(() => {
-  return inventory
-    .filter(item => 
-      (item.status === 'In Stock' || item.status === 'active') && item.stock > 0
-    )
-    .map(item => ({
-      id: item.id,
-      baseProductId: item.baseProductId,
-      name: item.name,
-      displayName: `${item.name} (${item.size})`,
-      price: item.price,
-      stock: item.stock,
-      size: item.size,
-      category: item.category,
-      image: item.image
-    }));
-}, [inventory]);
+    return inventory
+      .filter(item => 
+        (item.status === 'In Stock' || item.status === 'active') && item.stock > 0
+      )
+      .map(item => ({
+        id: item.id,
+        baseProductId: item.baseProductId,
+        name: item.name,
+        displayName: `${item.name} (${item.size})`,
+        price: item.price,
+        stock: item.stock,
+        size: item.size,
+        category: item.category,
+        image: item.image 
+      }));
+  }, [inventory]);
 
   // Filter products by category
   const filteredProducts = useMemo(() => {
@@ -107,9 +59,8 @@ function CreateOrder({ user, onOrderComplete }) {
   };
 
   const getChange = () => {
-  return amountReceived - getTotal();
+    return amountReceived - getTotal();
   };
-
 
   const updateQuantity = (productId, change) => {
     const product = availableProducts.find(p => p.id === productId);
@@ -135,7 +86,7 @@ function CreateOrder({ user, onOrderComplete }) {
     return cartItems.reduce((total, item) => total + (item.price * item.quantity), 0);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     
     if (cartItems.length === 0) {
@@ -149,92 +100,125 @@ function CreateOrder({ user, onOrderComplete }) {
       return;
     }
 
-    const newOrder = {
+    // ✅ Format order data to match the fixed /add-order endpoint
+    const orderData = {
       orderId: `ORD-${Date.now()}`,
-      orderType: 'in-store',
-      createdBy: user?.email || 'cashier@store.com',
-      cashierName: user?.name || 'Store Cashier',
-      timestamp: new Date().toISOString(),
-      customer: {
-        name: 'Walk-in Customer', // Keep this generic
-        phone: '',
-        email: ''
-      },
-      items: cartItems,
-      payment: {
-        method: paymentMethod,
-        status: 'completed',
-        amountReceived: paymentMethod === 'cash' ? amountReceived : getTotal(),
-        change: paymentMethod === 'cash' ? getChange() : 0
-      },
+      cashierName: user?.fullname || user?.name || 'Store Cashier',
+      items: cartItems.map(item => ({
+        id: item.id,
+        product_id: item.id,
+        name: item.displayName, // Use displayName which includes variant
+        product_name: item.displayName,
+        price: item.price,
+        quantity: item.quantity,
+        variant: item.size ? { name: item.size } : null
+      })),
       total: getTotal(),
       status: 'completed',
+      paymentMethod: paymentMethod,
       notes: orderNotes
     };
 
-    axios.post('http://localhost:5000/add-order', newOrder)
-  .then(response => {
-    if (response.data.success) {
-      // For each item in the order, update stock and sold
-      cartItems.forEach(item => {
-        axios.post('http://localhost:5000/update-stock', {
-          product_id: item.id,
-          updated_data: {
-            product_name: item.name,
-            product_category: item.category,
-            product_variant: item.size,
-            product_totalstock: item.stock - item.quantity,
-            product_price: item.price,
-            product_description: item.description || "",
-            product_supplier: item.supplier || "",
-            product_totalsold: (item.sold || 0) + item.quantity
-          }
-        });
-      });
+    console.log('📦 Submitting order:', orderData);
 
-      // --- Add this block to log activity ---
-      axios.post('http://localhost:5000/activity-log', {
-      activity: 'Created Order',
-      user: user?.email || 'cashier@store.com',
-      type: 'order',
-      details: `Order ID: ${newOrder.orderId}, Total: ₱${getTotal().toLocaleString()}`,
-      timestamp: new Date().toISOString()
-      }).catch(err => {
-        console.error('Failed to log activity:', err);
-      });
-      // --- End activity log block ---
+    try {
+      const response = await axios.post('http://localhost:5000/add-order', orderData);
+      
+      if (response.data.success) {
+        console.log('✅ Order created successfully:', response.data.orderNumber);
+        await refreshInventory();
+        
+        // Log activity
+        try {
+          await axios.post('http://localhost:5000/activity-log', {
+            activity: 'Created In-Store Order',
+            user: user?.email || 'cashier@store.com',
+            type: 'order',
+            details: `Order ID: ${orderData.orderId}, Total: ₱${getTotal().toLocaleString()}`,
+            timestamp: new Date().toISOString()
+          });
+        } catch (err) {
+          console.error('Failed to log activity:', err);
+        }
 
-      // Optionally show a success message or do something else
-      console.log('Order/payment recorded in database');
-    } else {
-      // Optionally show an error message
-      console.error('Order/payment failed to record in database');
+        // Create order object for parent component
+        const completedOrder = {
+          orderId: response.data.orderNumber,
+          orderType: 'in-store',
+          createdBy: user?.email || 'cashier@store.com',
+          cashierName: user?.fullname || user?.name || 'Store Cashier',
+          timestamp: new Date().toISOString(),
+          customer: {
+            name: orderData.cashierName,
+            phone: '',
+            email: ''
+          },
+          items: cartItems,
+          payment: {
+            method: paymentMethod,
+            status: 'paid',
+            amountReceived: paymentMethod === 'cash' ? amountReceived : getTotal(),
+            change: paymentMethod === 'cash' ? getChange() : 0
+          },
+          total: getTotal(),
+          status: 'completed',
+          notes: orderNotes
+        };
+
+        // Pass the order to parent component
+        if (onOrderComplete) {
+          onOrderComplete(completedOrder);
+        }
+
+        // Show success message
+        alert(
+          `✅ Order completed successfully!\n\n` +
+          `Order ID: ${response.data.orderNumber}\n` +
+          `Total: ₱${getTotal().toLocaleString()}\n` +
+          (paymentMethod === 'cash' ? `Change: ₱${getChange().toLocaleString()}` : '')
+        );
+        // ← Use hook's refresh instead of manual fetch
+        await refreshInventory();
+
+        // Reset form
+        setCartItems([]);
+        setPaymentMethod('cash');
+        setAmountReceived(0);
+        setOrderNotes('');
+      }
+    } catch (error) {
+      console.error('Error creating order:', error);
+      alert(`Failed to create order: ${error.response?.data?.error || error.message}`);
     }
-  })
-  .catch(error => {
-    // Handle network/server error
-    console.error('Network/server error:', error);
-  });
-    
+  };
 
-    // Pass the order to parent component
-    if (onOrderComplete) {
-      onOrderComplete(newOrder);
-    }
+  // Show loading state
+  if (isLoading) {
+    return (
+      <div className="container-fluid bg-light min-vh-100">
+        <div className="container py-4">
+          <div className="text-center py-5">
+            <i className="fas fa-sync fa-spin display-1 text-primary mb-3"></i>
+            <h3>Loading products...</h3>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-    console.log('In-Store Order Created:', newOrder);
-    alert(`Order completed successfully! ${paymentMethod === 'cash' ? `Change: ₱${getChange().toLocaleString()}` : ''}`);
-    
-    // Handle payment recording
-    handlePayment(user?.id, getTotal());
-
-    // Reset form
-    setCartItems([]);
-    setPaymentMethod('cash');
-    setAmountReceived(0);
-    setOrderNotes('');
-};
-
+  // Show error state
+  if (error) {
+    return (
+      <div className="container-fluid bg-light min-vh-100">
+        <div className="container py-4">
+          <div className="alert alert-danger text-center">
+            <i className="fas fa-exclamation-triangle me-2"></i>
+            Error loading products: {error}
+          </div>
+        </div>
+      </div>
+    );
+  }
   // Show if no products available
   if (availableProducts.length === 0) {
     return (
@@ -327,7 +311,7 @@ function CreateOrder({ user, onOrderComplete }) {
                                     onClick={() => addToCart(product)}
                                     disabled={product.stock === 0}
                                   >
-                                    <i className="fas fa-plus me-1"></i>Add to Cart
+                                    <i className="fas fa-plus me-1"></i>Add to Order
                                   </button>
                                 </div>
                               </div>
@@ -412,7 +396,7 @@ function CreateOrder({ user, onOrderComplete }) {
                       >
                         <option value="cash">Cash</option>
                         <option value="gcash">GCash</option>
-                        <option value="card">Bank Transfer</option>
+                        <option value="bank">Bank Transfer</option>
                       </select>
                     </div>
                     {/* Payment Calculation Section */}
@@ -425,25 +409,26 @@ function CreateOrder({ user, onOrderComplete }) {
                         
                         {paymentMethod === 'cash' && (
                           <>
-                            <div className="d-flex justify-content-between align-items-center mb-2">
-                              <label className="small fw-semibold mb-0">Amount Received:</label>
+                            <div className="mb-2">
+                              <label className="small fw-semibold mb-1">Amount Received:</label>
                               <input 
                                 type="number" 
                                 className="form-control form-control-sm"
                                 placeholder="0.00"
-                                value={amountReceived}
+                                value={amountReceived || ''}
                                 onChange={(e) => setAmountReceived(Number(e.target.value) || 0)}
                                 min="0"
                                 step="0.01"
-                                style={{ width: '120px' }}
                               />
+                            </div>
+                            <div className="d-flex justify-content-between align-items-center mb-2">
                               <span className="small fw-semibold">Change:</span>
-                              <span className={`small fw-bold ${getChange() < 0 ? 'text-danger' : 'text-primary'}`}>
+                              <span className={`small fw-bold ${getChange() < 0 ? 'text-danger' : 'text-success'}`}>
                                 ₱{getChange().toLocaleString()}
                               </span>
                             </div>
                             {getChange() < 0 && (
-                              <small className="text-danger">
+                              <small className="text-danger d-block mb-2">
                                 <i className="fas fa-exclamation-triangle me-1"></i>
                                 Insufficient amount received
                               </small>
@@ -451,6 +436,7 @@ function CreateOrder({ user, onOrderComplete }) {
                           </>
                         )}
                       </div>
+
                       <button 
                         className="btn btn-primary w-100"
                         onClick={handleSubmit}
@@ -461,7 +447,7 @@ function CreateOrder({ user, onOrderComplete }) {
                     </div>
                   </div>
                   <div className="card-footer text-muted text-center bg-light border-0 py-2">
-                    <small>Order processed by {user?.name || 'Cashier'}</small>
+                    <small>Order processed by {user?.fullname || user?.name || 'Cashier'}</small>
                   </div>
                 </div>
               </div>

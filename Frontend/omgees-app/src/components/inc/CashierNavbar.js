@@ -23,7 +23,7 @@ function CashierNavbar({ user, onLogout }) {
                     </ul>
                 </div>
                 <div className="d-flex align-items-center p-2">
-                    <span className="me-3 text-white">Welcome, {user?.name || 'User'}!</span>
+
                     <button className="btn btn-outline-light btn-sm" onClick={onLogout}>Logout</button>
                 </div>
             </div>

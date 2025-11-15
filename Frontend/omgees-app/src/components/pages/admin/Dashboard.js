@@ -141,7 +141,7 @@ const salesChartData = useMemo(() => {
                   <i className="bi bi-shield-fill-check text-danger fs-4"></i>
                 </div>    
                 <div>
-                  <h3 className="mb-1">Welcome, {user.name}!</h3>
+                  <h3 className="mb-1">Welcome!</h3>
                   <span className="badge bg-danger">Administrator</span>
                 </div>
               </div>

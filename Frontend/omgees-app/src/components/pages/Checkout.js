@@ -1,23 +1,25 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import Gcash from '../images/GcashQR.jpg';
 
 function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
     const navigate = useNavigate();
     const [currentStep, setCurrentStep] = useState(1);
     const [customerInfo, setCustomerInfo] = useState({
-    username: user?.name || '',
-    email: user?.email || '',
-    phone: user?.phone || '',
-    address: user?.address || ''
-  });
+        username: user.fullname || '',
+        email: user.email || '',
+        contact: user.contact || '',
+        address: user.address || ''
+    });
 
   // Sync user data when user prop changes
   useEffect(() => {
     if (user) {
+      console.log('✅ Auto-filling user data:', user);
       setCustomerInfo({
-        username: user.name || '',
+        username: user.fullname || '',
         email: user.email || '',
-        phone: user.phone || '',
+        contact: user.contact || '',
         address: user.address || ''
       });
     }
@@ -38,46 +40,79 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
   const [paymentProof, setPaymentProof] = useState(null);
   const [paymentProofPreview, setPaymentProofPreview] = useState(null);
   const [stockWarnings, setStockWarnings] = useState([]);
-  const normalizedCartItems = cartItems.map(item => ({
-    ...item,
-    image: item.image
-      ? item.image.startsWith('http')
-        ? item.image
-        : `http://localhost:5000/${item.image.replace(/^public\//, '').replace(/^\/?uploads\//, 'uploads/')}`
-      : "https://via.placeholder.com/150"
-  }));
+  
+  // Resolve image path saved by multer / stored in DB
+  const API_HOST = 'http://localhost:5000';
+  const getImageSrc = (img) => {
+    if (!img) return 'https://via.placeholder.com/150';
+    if (typeof img === 'string' && img.startsWith('http')) return img;
+    return `${API_HOST}/${img.replace(/^public\//, '').replace(/^\/?uploads\//, 'uploads/')}`;
+  };
 
-  console.log('Cart item images:', normalizedCartItems.map(i => i.image));
+  // Memoize normalization so references are stable and hooks don't re-run unnecessarily
+  const normalizedCartItems = useMemo(() => {
+    const list = cartItems.map(item => ({
+      ...item,
+      image: getImageSrc(item.image)
+    }));
+    console.log('Cart item images:', list.map(i => i.image));
+    return list;
+  }, [cartItems]);
 
   const activeCartItems = normalizedCartItems;
 
-  // Stock validation function wrapped in useCallback
-  const validateStock = useCallback(() => {
-    const warnings = [];
-    activeCartItems.forEach(item => {
-      const availableStock = item.selectedVariant ? item.selectedVariant.count : item.count;
-      if (item.quantity > availableStock) {
-        warnings.push({
-          itemName: item.displayName || item.name,
-          requested: item.quantity,
-          available: availableStock,
-          itemId: item.id,
-          variantId: item.selectedVariant?.id
+  useEffect(() => {
+    if (cartItems.length > 0) {
+        console.log('=== CART ITEMS DEBUG ===');
+        cartItems.forEach((item, idx) => {
+            console.log(`Item ${idx + 1}:`, {
+                id: item.id || item.product_id,
+                name: item.name || item.product_name,
+                price: item.price || item.product_price,
+                quantity: item.quantity,
+                stock: item.product_totalstock || item.count,
+                variant: item.selectedVariant
+            });
         });
-      }
-    });
-    setStockWarnings(warnings);
-    return warnings.length === 0;
-  }, [activeCartItems]);
+    }
+}, [cartItems]);
+
+  // Stock validation function wrapped in useCallback (depends on normalized items)
+  const validateStock = useCallback(() => {
+      const warnings = [];
+      normalizedCartItems.forEach(item => {
+          const availableStock = item.selectedVariant 
+              ? (item.selectedVariant.count || item.selectedVariant.product_totalstock || 0)
+              : (item.count || item.product_totalstock || 0);
+          
+          console.log(`Stock check for ${item.name}:`, {
+              quantity: item.quantity,
+              availableStock,
+              variant: item.selectedVariant?.name
+          });
+          
+          if (item.quantity > availableStock) {
+              warnings.push({
+                  itemName: item.displayName || item.name,
+                  requested: item.quantity,
+                  available: availableStock,
+                  itemId: item.id,
+                  variantId: item.selectedVariant?.id
+              });
+          }
+      });
+      setStockWarnings(warnings);
+      return warnings.length === 0;
+  }, [normalizedCartItems]);
 
   // Run stock validation whenever cart items change
   useEffect(() => {
-    if (activeCartItems.length > 0) {
+    if (normalizedCartItems.length > 0) {
       validateStock();
     } else {
       setStockWarnings([]);
     }
-  }, [activeCartItems, validateStock]);
+  }, [normalizedCartItems, validateStock]);
 
   // Auto-fix stock quantities for items that exceed available stock
   const fixStockQuantities = () => {
@@ -91,7 +126,7 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
         if (warning && warning.available > 0) {
           return { ...item, quantity: warning.available };
         } else if (warning && warning.available === 0) {
-          return null; // Remove items with 0 stock
+          return null;
         }
         return item;
       }).filter(Boolean);
@@ -135,6 +170,23 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
     return getSubtotal() + shippingInfo.fee;
   };
 
+  // Updated quantity handler for direct input
+  const handleQuantityChange = (productId, variantId, newQuantity) => {
+    if (onUpdateCart) {
+      const quantity = parseInt(newQuantity) || 0;
+      if (quantity <= 0) return;
+      
+      const updatedItems = activeCartItems.map(item => {
+        if (item.id === productId && 
+            (variantId ? item.selectedVariant?.id === variantId : !item.selectedVariant)) {
+          return { ...item, quantity };
+        }
+        return item;
+      });
+      onUpdateCart(updatedItems);
+    }
+  };
+
   const updateQuantity = (productId, variantId, change) => {
     if (onUpdateCart) {
       const updatedItems = activeCartItems.map(item => {
@@ -175,7 +227,6 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
     if (file) {
       setPaymentProof(file);
       
-      // Create preview URL for image
       if (file.type.startsWith('image/')) {
         const reader = new FileReader();
         reader.onloadend = () => {
@@ -193,16 +244,30 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
       case 1:
         return activeCartItems.length > 0 && stockWarnings.length === 0;
       case 2:
-        return customerInfo.username && customerInfo.email && customerInfo.address;
+        const hasUsername = customerInfo.username && customerInfo.username.trim().length > 0;
+        const hasEmail = customerInfo.email && customerInfo.email.trim().length > 0;
+        const hasAddress = customerInfo.address && customerInfo.address.trim().length > 0;
+        
+        console.log('Step 2 validation:', {
+          username: customerInfo.username,
+          hasUsername,
+          email: customerInfo.email,
+          hasEmail,
+          address: customerInfo.address,
+          hasAddress,
+          isValid: hasUsername && hasEmail && hasAddress
+        });
+        
+        return hasUsername && hasEmail && hasAddress;
       case 3:
         return shippingInfo.method;
       case 4:
         if (paymentInfo.method === 'cash') return true;
         if (paymentInfo.method === 'gcash') {
-          return paymentProof;
+          return paymentProof !== null;
         }
         if (paymentInfo.method === 'bank') {
-          return paymentInfo.bankName && paymentInfo.accountName && paymentProof;
+          return paymentInfo.bankName && paymentInfo.accountName && paymentProof !== null;
         }
         return true;
       default:
@@ -227,64 +292,129 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
     }
   };
 
-// Handle final order submission -nt
-const handleSubmit = () => {
-  if (!validateStock()) {
-    alert('Some items in your cart exceed available stock. Please adjust quantities.');
-    return;
-  }
+  const handleSubmit = () => {
+    console.log('=== ORDER SUBMISSION ===');
+    
+    if (!validateStock()) {
+      alert('⚠️ Some items exceed available stock.\nPlease adjust quantities.');
+      setCurrentStep(1);
+      return;
+    }
 
-  if (validateStep(4)) {
+    const name = String(customerInfo.username || '').trim();
+    const email = String(customerInfo.email || '').trim();
+    const contact = String(customerInfo.contact || '').trim();
+    const address = String(customerInfo.address || '').trim();
+
+    if (!name || !email || !address) {
+      alert('⚠️ Please fill in:\n• Full Name\n• Email\n• Address');
+      setCurrentStep(2);
+      return;
+    }
+
+    if (!validateStep(4)) {
+      alert('⚠️ Please complete payment information.');
+      return;
+    }
+
     const processOrder = async () => {
-      let paymentProofData = null;
-      if (paymentProof) {
         try {
-          const reader = new FileReader();
-          paymentProofData = await new Promise((resolve) => {
-            reader.onloadend = () => resolve(reader.result);
-            reader.readAsDataURL(paymentProof);
+          const formData = new FormData();
+          
+          const orderData = {
+            type: 'online',
+            customer: {
+              name: name,
+              email: email,
+              contact: contact,
+              address: address
+            },
+            items: activeCartItems.map(item => {
+              let fullProductName = item.name || item.product_name;
+              if (item.selectedVariant && item.selectedVariant.name) {
+                fullProductName = `${fullProductName} - ${item.selectedVariant.name}`;
+              }
+              
+              return {
+                id: item.id || item.product_id,
+                name: fullProductName,
+                selectedVariant: item.selectedVariant || null,
+                price: parseFloat(item.price || 0),
+                quantity: parseInt(item.quantity || 1)
+              };
+            }),
+            total: getTotalPrice(),
+            status: 'pending',
+            shipping: {
+              method: shippingInfo.method,
+              fee: shippingInfo.fee,
+              estimatedDays: shippingInfo.estimatedDays,
+              name: shippingInfo.name
+            },
+            payment: {
+              method: paymentInfo.method,
+              referenceNumber: paymentInfo.referenceNumber || '' 
+            },
+            notes: orderNotes || '',
+            userId: user?.user_id || user?.id || null
+          };
+
+          console.log('📦 Order data:', orderData);
+          console.log('👤 User object:', user);
+          console.log('👤 User ID being sent:', orderData.userId);
+          
+          formData.append('orderData', JSON.stringify(orderData));
+          
+          if (paymentProof) {
+            formData.append('paymentProof', paymentProof);
+          }
+
+          console.log('🚀 Sending to backend...');
+          const response = await fetch('http://localhost:5000/online-order', {
+            method: 'POST',
+            body: formData
           });
-        } catch (error) {
-          paymentProofData = paymentProof.name;
+          
+          const responseText = await response.text();
+          console.log('📡 Response:', responseText);
+          
+          let result;
+          try {
+            result = JSON.parse(responseText);
+          } catch (e) {
+            throw new Error('Invalid server response');
+          }
+          
+          if (!response.ok) {
+            throw new Error(result.error || `Server error (${response.status})`);
+          }
+          
+          if (!result.success) {
+            throw new Error('Order confirmation failed');
+          }
+          
+          console.log('✅ Order placed! Number:', result.orderNumber);
+          
+          if (onOrderComplete) onOrderComplete(result);
+          if (onUpdateCart) onUpdateCart([]);
+          
+          alert(
+            `✅ Order Placed Successfully!\n\n` +
+            `📋 Order Number: ${result.orderNumber}\n\n` +
+            `Thank you for shopping with OMGees!`
+          );
+          
+          navigate('/');
+          
+        } catch (err) {
+          console.error('❌ Error:', err);
+          alert(`❌ Order Failed\n\n${err.message}\n\nPlease try again or contact support.`);
         }
-      }
-
-      // Map frontend fields to backend fields
-      const newOrder = {
-        type: 'online',
-        customer: customerInfo,
-        items: activeCartItems,
-        total: getTotalPrice(),
-        status: 'pending',
-        date: new Date().toISOString(),
-        shipping: shippingInfo,
-        payment: paymentInfo,
-        notes: orderNotes,
-        paymentProof: paymentProofData
       };
-
-      try {
-        await fetch('http://localhost:5000/online-order', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-           body: JSON.stringify(newOrder)
-        });
-      } catch (err) {
-        alert('Failed to log transaction!');
-        return;
-      }
-
-      if (onOrderComplete) onOrderComplete(newOrder);
-      if (onUpdateCart) onUpdateCart([]);
-      alert('Order placed successfully! Thank you for your purchase.');
-      navigate('/');
-    };
-    processOrder();
-  }
-};
-
-
-
+      
+      processOrder();
+  };
+  
   const StepIndicator = () => (
     <div className="row mb-4">
       <div className="col-12">
@@ -333,7 +463,6 @@ const handleSubmit = () => {
     </div>
   );
 
-  // Stock Warning Alert Component
   const StockWarningAlert = () => {
     if (stockWarnings.length === 0) return null;
 
@@ -400,6 +529,7 @@ const handleSubmit = () => {
                 alt={item.name}
                 className="rounded me-3" 
                 style={{ width: '40px', height: '40px', objectFit: 'cover' }}
+                onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = 'https://via.placeholder.com/40'; }}
               />
               <div className="flex-grow-1">
                 <h6 className="mb-1 small">{item.displayName || item.name}</h6>
@@ -450,26 +580,36 @@ const handleSubmit = () => {
                     alt={item.name}
                     className="rounded me-3" 
                     style={{ width: '60px', height: '60px', objectFit: 'cover' }}
+                    onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = 'https://via.placeholder.com/60'; }}
                   />
                   <div className="flex-grow-1">
                     <h6 className="mb-1">{item.displayName || item.name}</h6>
                     <p className="text-muted mb-2">₱{item.price.toLocaleString()}</p>
                     <div className="d-flex align-items-center">
-                      <button 
-                        className="btn btn-sm btn-outline-secondary me-2" 
-                        onClick={() => updateQuantity(item.id, item.selectedVariant?.id, -1)}
-                        style={{ width: '30px', height: '30px', padding: '0' }}
-                      >
-                        <i className="fas fa-minus" style={{ fontSize: '0.7rem' }}></i>
-                      </button>
-                      <span className="mx-3 fw-bold">{item.quantity}</span>
-                      <button 
-                        className="btn btn-sm btn-outline-secondary me-2" 
-                        onClick={() => updateQuantity(item.id, item.selectedVariant?.id, 1)}
-                        style={{ width: '30px', height: '30px', padding: '0' }}
-                      >
-                        <i className="fas fa-plus" style={{ fontSize: '0.7rem' }}></i>
-                      </button>
+                      <div className="input-group" style={{ width: '140px' }}>
+                        <button 
+                          className="btn btn-outline-secondary btn-sm" 
+                          type="button"
+                          onClick={() => updateQuantity(item.id, item.selectedVariant?.id, -1)}
+                        >
+                          <i className="fas fa-minus"></i>
+                        </button>
+                        <input 
+                          type="number" 
+                          className="form-control form-control-sm text-center" 
+                          value={item.quantity}
+                          onChange={(e) => handleQuantityChange(item.id, item.selectedVariant?.id, e.target.value)}
+                          min="1"
+                          style={{ width: '60px' }}
+                        />
+                        <button 
+                          className="btn btn-outline-secondary btn-sm" 
+                          type="button"
+                          onClick={() => updateQuantity(item.id, item.selectedVariant?.id, 1)}
+                        >
+                          <i className="fas fa-plus"></i>
+                        </button>
+                      </div>
                     </div>
                   </div>
                   <div className="text-end">
@@ -497,22 +637,24 @@ const handleSubmit = () => {
             <div className="card-body">
               <div className="row mb-3">
                 <div className="col-md-6">
-                  <label className="form-label">Username *</label>
+                  <label className="form-label">Full Name *</label>
                   <input 
                     type="text" 
                     className="form-control" 
-                    value={customerInfo.username}
+                    value={customerInfo.username || ''}
                     onChange={(e) => setCustomerInfo({...customerInfo, username: e.target.value})}
+                    placeholder="Enter your full name"
                     required
                   />
                 </div>
                 <div className="col-md-6">
-                  <label className="form-label">Email *</label>
+                  <label className="form-label">Email Address *</label>
                   <input 
                     type="email" 
                     className="form-control" 
-                    value={customerInfo.email}
+                    value={customerInfo.email || ''}
                     onChange={(e) => setCustomerInfo({...customerInfo, email: e.target.value})}
+                    placeholder="your.email@example.com"
                     required
                   />
                 </div>
@@ -523,9 +665,9 @@ const handleSubmit = () => {
                   <input 
                     type="tel" 
                     className="form-control" 
-                    placeholder="+63 9XX XXX XXXX"
-                    value={customerInfo.phone}
-                    onChange={(e) => setCustomerInfo({...customerInfo, phone: e.target.value})}
+                    value={customerInfo.contact || ''}
+                    onChange={(e) => setCustomerInfo({...customerInfo, contact: e.target.value})}
+                    placeholder="09XX XXX XXXX"
                   />
                 </div>
               </div>
@@ -534,12 +676,26 @@ const handleSubmit = () => {
                 <textarea 
                   className="form-control" 
                   rows="3"
-                  placeholder="House/Unit/Floor No., Street, Subdivision/Village, City, Province, ZIP Code"
-                  value={customerInfo.address}
+                  value={customerInfo.address || ''}
                   onChange={(e) => setCustomerInfo({...customerInfo, address: e.target.value})}
+                  placeholder="Street, Barangay, City, Province"
                   required
                 ></textarea>
               </div>
+
+              {user && (
+                <div className="alert alert-info">
+                  <i className="fas fa-user-check me-2"></i>
+                  Using your account information. You can edit any field above as needed.
+                </div>
+              )}
+              
+              {!user && (
+                <div className="alert alert-warning">
+                  <i className="fas fa-exclamation-triangle me-2"></i>
+                  You are checking out as a guest. <a href="/login">Login</a> to save your information for future orders.
+                </div>
+              )}
             </div>
           </div>
         );
@@ -569,7 +725,7 @@ const handleSubmit = () => {
                           <i className="fas fa-mobile-alt me-1"></i>Use Grab, Lalamove, Angkas Padala, etc.
                         </div>
                       </div>
-                      <div className="fw-bold text-success">FREE</div>
+                      <div className="fw-bold text-success">PRICES VARY</div>
                     </div>
                   </label>
                 </div>
@@ -597,7 +753,6 @@ const handleSubmit = () => {
                 </div>
               </div>
 
-              {/* Customer Delivery Instructions */}
               {shippingInfo.method === 'customer_delivery' && (
                 <div className="alert alert-info">
                   <i className="fas fa-info-circle me-2"></i>
@@ -611,8 +766,8 @@ const handleSubmit = () => {
                   </ul>
                   <div className="mt-2">
                     <strong>Store Address for Pickup:</strong><br/>
-                    123 Main Street, Quezon City, Metro Manila<br/>
-                    Contact: +63 912 345 6789
+                    163 Pontiac Street, Fairview, Quezon City, Philippines<br/>
+                    Contact: +63 906 512 8417
                   </div>
                 </div>
               )}
@@ -639,139 +794,123 @@ const handleSubmit = () => {
             </div>
             <div className="card-body">
               <div className="mb-4">
-                {/* Cash Payment */}
                 <div className="form-check mb-3 p-3 border rounded shadow-sm">
-                  <input 
-                    className="form-check-input" 
-                    type="radio" 
-                    name="payment" 
-                    value="cash"
-                    checked={paymentInfo.method === 'cash'}
-                    onChange={(e) => setPaymentInfo({...paymentInfo, method: e.target.value})}
-                  />
-                  <label className="form-check-label w-100">
-                    <div className="d-flex align-items-center">
-                      <i className="fas fa-money-bill-wave me-3 text-success"></i>
-                      <div>
-                        <strong>Cash Payment</strong>
-                        <div className="text-muted small">Pay with cash when picking up your order</div>
-                      </div>
-                    </div>
-                  </label>
-                </div>
-
-                {/* GCash Payment */}
-                <div className="form-check mb-3 p-3 border rounded shadow-sm">
-                  <input 
-                    className="form-check-input" 
-                    type="radio" 
-                    name="payment" 
-                    value="gcash"
-                    checked={paymentInfo.method === 'gcash'}
-                    onChange={(e) => setPaymentInfo({...paymentInfo, method: e.target.value})}
-                  />
-                  <label className="form-check-label w-100">
-                    <div className="d-flex align-items-center">
-                      <i className="fas fa-mobile-alt me-3 text-info"></i>
-                      <div>
-                        <strong>GCash</strong>
-                        <div className="text-muted small">Scan QR code to pay with GCash</div>
-                      </div>
-                    </div>
-                  </label>
-                </div>
-
-                {/* Bank Transfer */}
-                <div className="form-check mb-3 p-3 border rounded shadow-sm">
-                  <input 
-                    className="form-check-input" 
-                    type="radio" 
-                    name="payment" 
-                    value="bank"
-                    checked={paymentInfo.method === 'bank'}
-                    onChange={(e) => setPaymentInfo({...paymentInfo, method: e.target.value})}
-                  />
-                  <label className="form-check-label w-100">
-                    <div className="d-flex align-items-center">
-                      <i className="fas fa-university me-3 text-warning"></i>
-                      <div>
-                        <strong>Bank Transfer</strong>
-                        <div className="text-muted small">Transfer to our bank account</div>
-                      </div>
-                    </div>
-                  </label>
-                </div>
-              </div>
-
-              {/* Payment method details */}
-              {paymentInfo.method === 'cash' && (
-                <div className="border-top pt-4">
-                  <div className="alert alert-success">
-                    <i className="fas fa-money-bill-wave me-2"></i>
-                    <strong>Cash Payment Information:</strong>
-                    <div className="mt-2">
-                      <strong>Payment Process:</strong>
-                      <ul className="mt-1 mb-0">
-                        <li>Your order will be prepared and ready for pickup</li>
-                        <li>We will notify you when your order is ready (1-2 business days)</li>
-                        <li>Visit our store during business hours to pay and collect</li>
-                        <li>Please bring exact change when possible</li>
-                        <li>Valid ID may be required for order verification</li>
-                      </ul>
-                    </div>
-                  </div>
-                </div>
-              )}
-              {/* GCASH Payment method with file upload for payment confirmation */}
-              {paymentInfo.method === 'gcash' && (
-                <div className="border-top pt-4">
-                  <div className="alert alert-info">
-                    <i className="fas fa-info-circle me-2"></i>
-                    <strong>GCash Payment Instructions:</strong>
-                    <ol className="mt-2 mb-0">
-                      <li>Scan the QR code below using your GCash app</li>
-                      <li>Pay the exact amount: ₱{getTotalPrice().toLocaleString()}</li>
-                      <li>Take a screenshot of the payment confirmation</li>
-                      <li>Upload the screenshot below</li>
-                    </ol>
-                  </div>
-                  
-                  <div className="text-center mb-4">
-                    <div className="bg-light p-4 rounded">
-                      <div className="bg-white p-3 d-inline-block rounded shadow">
-                        <svg width="150" height="150" viewBox="0 0 200 200" className="border">
-                          <rect width="200" height="200" fill="white"/>
-                          <rect x="20" y="20" width="20" height="20" fill="black"/>
-                          <rect x="60" y="20" width="20" height="20" fill="black"/>
-                          <rect x="80" y="20" width="20" height="20" fill="black"/>
-                          <rect x="120" y="20" width="20" height="20" fill="black"/>
-                          <rect x="160" y="20" width="20" height="20" fill="black"/>
-                          <text x="100" y="110" textAnchor="middle" fontSize="10" fill="black">GCash QR</text>
-                          <text x="100" y="125" textAnchor="middle" fontSize="8" fill="black">₱{getTotalPrice().toLocaleString()}</text>
-                        </svg>
-                      </div>
-                      <p className="mt-2 text-muted small">GCash QR Code</p>
-                    </div>
-                  </div>
-
-                  <div className="mb-3">
-                    <label className="form-label">Upload Payment Screenshot *</label>
                     <input 
-                      type="file" 
-                      className="form-control" 
-                      accept="image/*"
-                      onChange={handleFileUpload}
+                      className="form-check-input" 
+                      type="radio" 
+                      name="payment" 
+                      value="cash"
+                      checked={paymentInfo.method === 'cash'}
+                      onChange={(e) => setPaymentInfo({...paymentInfo, method: e.target.value})}
                     />
-                    {paymentProof && (
-                      <div className="text-success small mt-2">
-                        <i className="fas fa-check me-1"></i>
-                        File uploaded: {paymentProof.name}
+                    <label className="form-check-label w-100">
+                      <div className="d-flex align-items-center">
+                        <i className="fas fa-money-bill-wave me-3 text-success"></i>
+                        <div>
+                          <strong>Cash Payment</strong>
+                          <div className="text-muted small">Pay when picking up</div>
+                        </div>
                       </div>
-                    )}
+                    </label>
+                  </div>
+
+                  <div className="form-check mb-3 p-3 border rounded shadow-sm">
+                    <input 
+                      className="form-check-input" 
+                      type="radio" 
+                      name="payment" 
+                      value="gcash"
+                      checked={paymentInfo.method === 'gcash'}
+                      onChange={(e) => setPaymentInfo({...paymentInfo, method: e.target.value})}
+                    />
+                    <label className="form-check-label w-100">
+                      <div className="d-flex align-items-center">
+                        <i className="fas fa-mobile-alt me-3 text-info"></i>
+                        <div>
+                          <strong>GCash</strong>
+                          <div className="text-muted small">Pay via GCash</div>
+                        </div>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+
+                {paymentInfo.method === 'gcash' && (
+                  <div className="border-top pt-4">
+                    {/* GCash QR Code Section */}
+                    <div className="alert alert-info mb-4">
+                      <h6 className="alert-heading fw-bold">
+                        <i className="fas fa-qrcode me-2"></i>
+                        Scan to Pay with GCash
+                      </h6>
+                      <div className="row align-items-center">
+                        <div className="col-md-4 text-center mb-3 mb-md-0">
+                          {/* QR Code Image */}
+                          <div className="bg-white p-3 rounded border d-inline-block">
+                            <img 
+                              src={Gcash} 
+                              alt="GCash QR Code"
+                              className="img-fluid"
+                              style={{ maxWidth: '180px', height: 'auto' }}
+                            />
+                          </div>
+                        </div>
+                        <div className="col-md-8">
+                          <p className="mb-2"><strong>Payment Instructions:</strong></p>
+                          <ol className="small mb-2">
+                            <li>Open your GCash app</li>
+                            <li>Tap "Scan QR" and scan the QR code on the left</li>
+                            <li>Enter the amount: <strong className="text-primary">₱{getTotalPrice().toLocaleString()}</strong></li>
+                            <li>Complete the payment</li>
+                            <li>Take a screenshot of the confirmation</li>
+                            <li>Upload the screenshot below</li>
+                          </ol>
+                          <div className="bg-light p-2 rounded small">
+                            <strong>Account Name:</strong> OMGees Store<br/>
+                            <strong>Mobile Number:</strong> 0912-345-6789
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mb-3">
+                      <label className="form-label">GCash Reference Number *</label>
+                      <input 
+                        type="text" 
+                        className="form-control" 
+                        placeholder="Enter the 13-digit reference number from your receipt"
+                        value={paymentInfo.referenceNumber}
+                        onChange={(e) => setPaymentInfo({...paymentInfo, referenceNumber: e.target.value})}
+                        required
+                      />
+                      <small className="text-muted">
+                        <i className="fas fa-info-circle me-1"></i>
+                        Found on your GCash transaction receipt
+                      </small>
+                    </div>
+
+                    <div className="mb-3">
+                      <label className="form-label">Upload Payment Screenshot *</label>
+                      <input 
+                        type="file" 
+                        className="form-control" 
+                        accept="image/*"
+                        onChange={handleFileUpload}
+                      />
+                      <small className="text-muted">
+                        <i className="fas fa-camera me-1"></i>
+                        Upload a clear screenshot showing the payment confirmation
+                      </small>
+                      {paymentProof && (
+                        <div className="text-success small mt-2">
+                          <i className="fas fa-check me-1"></i>
+                          {paymentProof.name}
+                        </div>
+                      )}
                     {paymentProofPreview && (
                       <div className="mt-3">
                         <label className="form-label small">Preview:</label>
-                        <div className="border rounded p-2">
+                        <div className="border rounded p-2 bg-light">
                           <img 
                             src={paymentProofPreview} 
                             alt="Payment proof preview" 
@@ -784,76 +923,6 @@ const handleSubmit = () => {
                   </div>
                 </div>
               )}
-              {/* Bank Transfer Payment method with file upload for payment confirmation */}
-              {paymentInfo.method === 'bank' && (
-                <div className="border-top pt-4">
-                  <div className="alert alert-info">
-                    <i className="fas fa-info-circle me-2"></i>
-                    <strong>Bank Transfer Instructions:</strong>
-                    <div className="mt-2">
-                      <strong>BDO Unibank</strong><br/>
-                      Account Name: Your Store Name<br/>
-                      Account Number: 1234-5678-9012<br/>
-                      Amount to Transfer: ₱{getTotalPrice().toLocaleString()}
-                    </div>
-                  </div>
-
-                  <div className="mb-3">
-                    <label className="form-label">Bank Name *</label>
-                    <select 
-                      className="form-control"
-                      value={paymentInfo.bankName}
-                      onChange={(e) => setPaymentInfo({...paymentInfo, bankName: e.target.value})}
-                    >
-                      <option value="">Select Bank</option>
-                      <option value="BDO">BDO Unibank</option>
-                      <option value="BPI">Bank of the Philippine Islands (BPI)</option>
-                      <option value="Metrobank">Metrobank</option>
-                    </select>
-                  </div>
-
-                  <div className="mb-3">
-                    <label className="form-label">Account Holder Name *</label>
-                    <input 
-                      type="text" 
-                      className="form-control" 
-                      placeholder="Name on the bank account"
-                      value={paymentInfo.accountName}
-                      onChange={(e) => setPaymentInfo({...paymentInfo, accountName: e.target.value})}
-                    />
-                  </div>
-
-                  <div className="mb-3">
-                    <label className="form-label">Upload Bank Transfer Receipt *</label>
-                    <input 
-                      type="file" 
-                      className="form-control" 
-                      accept="image/*,.pdf"
-                      onChange={handleFileUpload}
-                    />
-                    {paymentProof && (
-                      <div className="text-success small mt-2">
-                        <i className="fas fa-check me-1"></i>
-                        File uploaded: {paymentProof.name}
-                      </div>
-                    )}
-                    {paymentProofPreview && (
-                      <div className="mt-3">
-                        <label className="form-label small">Preview:</label>
-                        <div className="border rounded p-2">
-                          <img 
-                            src={paymentProofPreview} 
-                            alt="Payment proof preview" 
-                            className="img-fluid"
-                            style={{ maxHeight: '200px', width: 'auto' }}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
               <div className="alert alert-info">
                 <i className="fas fa-lock me-2"></i>
                 Your payment information is secure and encrypted.

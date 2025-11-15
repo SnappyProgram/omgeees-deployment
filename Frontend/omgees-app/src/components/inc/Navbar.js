@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom'; // Fixed: Both imports from same source
+import { Link, useNavigate } from 'react-router-dom'; 
 import omgeesLogo from '../images/omgees.png';
 
 function Navbar({ user, onLogout, cartItems = [], onUpdateCart }) {
@@ -70,7 +70,7 @@ function Navbar({ user, onLogout, cartItems = [], onUpdateCart }) {
 
     return (
         <>
-            <nav className="navbar fixed-top navbar-expand-lg navbar-custom shadow mt-3">
+            <nav className="navbar fixed-top navbar-expand-lg navbar-custom shadow">
                 <div className="container-fluid">
                     <img src={omgeesLogo} alt="OMGees Logo" width="30" height="24" className="d-inline-block align-text-top navbar-logo me-2"/>
                     <Link to="/" className="navbar-brand fw-bold">OMGees</Link>
@@ -84,55 +84,32 @@ function Navbar({ user, onLogout, cartItems = [], onUpdateCart }) {
                                 <Link to="/" className="nav-link px-3">Home</Link>
                             </li>
                             <li className="nav-item">
-                                <Link to="/profile" className="nav-link px-3">Profile</Link>
+                                <Link to="/track-order" className="nav-link px-3">Orders</Link>
                             </li>
-                            <li className="nav-item dropdown">
-                                <a 
-                                    className="nav-link dropdown-toggle px-3" 
-                                    href="/" 
-                                    role="button" 
-                                    data-bs-toggle="dropdown" 
-                                    aria-expanded="false"
+                            <li className="nav-item">
+                                <button 
+                                    className="btn btn-outline-light btn-sm position-relative px-3" 
+                                    type="button" 
+                                    onClick={() => setShowCart(true)}
+                                    style={{ border: '1px solid rgba(255,255,255,0.5)' }}
                                 >
-                                    Products
-                                </a>
-                                <ul className="dropdown-menu">
-                                    <li><Link to="/products/ingredients" className="dropdown-item">Ingredients</Link></li>
-                                    <li><Link to="/products/tools" className="dropdown-item">Tools</Link></li>
-                                    <li><hr className="dropdown-divider"/></li>
-                                    <li><Link to="/products/packaging" className="dropdown-item">Packaging</Link></li>
-                                </ul>
+                                    <i className="fas fa-shopping-cart fs-5"></i>
+                                    {getTotalItems() > 0 && (
+                                        <span 
+                                            className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"
+                                            style={{ fontSize: '0.65rem', minWidth: '18px', height: '18px' }}
+                                        >
+                                            {getTotalItems()}
+                                        </span>
+                                    )}
+                                </button>
                             </li>
                         </ul>
-                        <div className="d-flex p-2">
-                            <input className="form-control me-2" type="search" placeholder="Search" aria-label="Search"/>
-                            <button className="btn btn-outline-light" type="button">Search</button>
-                        </div>
                     </div>
 
-                    {/* Cart Button */}
+                    {/* Logout Button*/}
                     <div className="d-flex align-items-center me-3">
-                        <button 
-                            className="btn btn-outline-light position-relative me-3" 
-                            type="button" 
-                            onClick={() => setShowCart(true)}
-                            style={{ border: '1px solid rgba(255,255,255,0.5)' }}
-                        >
-                            <i className="fas fa-shopping-cart fs-5"></i>
-                            {getTotalItems() > 0 && (
-                                <span 
-                                    className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"
-                                    style={{ fontSize: '0.65rem', minWidth: '18px', height: '18px' }}
-                                >
-                                    {getTotalItems()}
-                                </span>
-                            )}
-                        </button>
-                    </div>
-
-                    <div className="d-flex align-items-center p-2">
-                        <span className="me-3 text-white">Welcome, {user?.name || 'User'}!</span>
-                        <button className="btn btn-outline-primary btn-sm" onClick={onLogout}>Logout</button>
+                           <button className="btn btn-outline-primary btn-sm" onClick={onLogout}>Logout</button>
                     </div>
                 </div>
             </nav>

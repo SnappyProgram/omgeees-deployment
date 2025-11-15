@@ -29,24 +29,24 @@ function Maintenance() {
     fetchUsers();
   }, []);
 
-// Get unique user types for filter -nt
+// Get unique user types for filter 
 const userTypes = useMemo(() => {
-  return [...new Set(dbusers.map(user => user.type))];
-}, [dbusers]);
+  return [...new Set(dbusers.map(user => user.user_type))]; 
 
+}, [dbusers]);
 // Filter users
 const filteredUsers = useMemo(() => {
   return dbusers.filter(user => {
-    const typeMatch = userTypeFilter === 'all' || user.type === userTypeFilter;
+    const typeMatch = userTypeFilter === 'all' || user.user_type === userTypeFilter; 
     const statusMatch = statusFilter === 'all' || user.status === statusFilter;
     const searchMatch = !searchTerm ||
-      user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      user.fullname.toLowerCase().includes(searchTerm.toLowerCase()) || 
       user.email.toLowerCase().includes(searchTerm.toLowerCase());
     return typeMatch && statusMatch && searchMatch;
   });
 }, [dbusers, userTypeFilter, statusFilter, searchTerm]);
 
-  // Helper functions -
+  // Helper functions 
   const resetFilters = () => {
     setUserTypeFilter('all');
     setStatusFilter('active');
@@ -61,27 +61,39 @@ const filteredUsers = useMemo(() => {
     });
   };
 
- // Add new user-nt
-// ...existing code...
-const addUser = async (newUser) => {
-  try {
-    // Map frontend fields to backend fields
-    const payload = {
-      fullname: newUser.name,
-      email: newUser.email,
-      contact: newUser.phone,
-      address: newUser.address,
-      password: newUser.password,
-      user_type: newUser.type,
-      status: 'active'
-    };
-    const res = await axios.post('http://localhost:5000/add-users', payload);
-    setDbUsers((prev) => [...prev, res.data]);
-  } catch (err) {
-    console.error("Error adding user:", err);
-  }
-};
-// ...existing code...
+  // Add new user-nt
+  const addUser = async (newUser) => {
+    try {
+      const payload = {
+        fullname: newUser.name,
+        email: newUser.email,
+        contact: newUser.phone,
+        address: newUser.address,
+        password: newUser.password,
+        user_type: newUser.type,
+        status: 'active'
+      };
+      const res = await axios.post('http://localhost:5000/add-users', payload);
+      
+      // Map the response back to match database fields
+      const mappedUser = {
+        user_id: res.data.insertId || res.data.user_id,
+        fullname: newUser.name,
+        email: newUser.email,
+        contact: newUser.phone,
+        address: newUser.address,
+        user_type: newUser.type,
+        status: 'active',
+        user_created: new Date(),
+        user_lastlogin: null
+      };
+      
+      setDbUsers((prev) => [...prev, mappedUser]);
+    } catch (err) {
+      console.error("Error adding user:", err);
+    }
+  };
+
 
 // Update user details -nt
 const updateUser = async (updatedUser) => {
@@ -98,27 +110,17 @@ const updateUser = async (updatedUser) => {
 // Toggle user active/archived status -nt
 const toggleUserStatus = async (id) => {
   try {
-    const user = dbusers.find((u) => u.id === id);
+    const user = dbusers.find((u) => u.user_id === id); // Changed from u.id
     const newStatus = user.status === "active" ? "archived" : "active";
     const updatedUser = { ...user, status: newStatus };
-    await axios.put(`http://localhost:5000/users`, updatedUser);
+    await axios.put(`http://localhost:5000/users/${id}`, updatedUser);
     setDbUsers((prev) =>
-      prev.map((u) => (u.id === id ? updatedUser : u))
+      prev.map((u) => (u.user_id === id ? updatedUser : u)) // Changed from u.id
     );
   } catch (err) {
     console.error("Error toggling user status:", err);
   }
 };
-
-  const getUserTypeBadge = (type) => {
-    const badges = {
-      'admin': 'bg-danger',
-      'cashier': 'bg-success',
-      'inventory_manager': 'bg-warning text-dark',
-      'customer': 'bg-info'
-    };
-    return badges[type] || 'bg-secondary';
-  };
 
   const getUserTypeLabel = (type) => {
     const labels = {
@@ -175,7 +177,7 @@ const toggleUserStatus = async (id) => {
           <button className="btn btn-outline-danger" onClick={resetFilters}>
             <i className="bi bi-arrow-clockwise"></i> Reset
           </button>
-          <button className="btn btn-primary" onClick={() => setShowAddModal(true)}>
+          <button className="btn btn-outline-success" onClick={() => setShowAddModal(true)}>
             <i className="bi bi-person-plus"></i> Add User
           </button>
         </div>
@@ -197,18 +199,16 @@ const toggleUserStatus = async (id) => {
   );
 
   const renderTableRow = (user) => (
-    <tr key={user.id} className={user.status === 'archived' ? 'table-secondary' : ''}>
+    <tr key={user.user_id} className={user.status === 'archived' ? 'table-secondary' : ''}> 
       <td>
         <div>
-          <div className="fw-semibold">{user.name}</div>
+          <div className="fw-semibold">{user.fullname}</div>
           <small className="text-muted">{user.email}</small>
-          {user.phone && <div><small className="text-muted">{user.phone}</small></div>}
+          {user.contact && <div><small className="text-muted">{user.contact}</small></div>}
         </div>
       </td>
       <td className="text-center">
-        <span className={`badge ${getUserTypeBadge(user.type)}`}>
-          {getUserTypeLabel(user.type)}
-        </span>
+        {getUserTypeLabel(user.user_type)} {/* Removed badge wrapper */}
       </td>
       <td className="text-center">
         <span className={`badge ${user.status === 'active' ? 'bg-success' : 'bg-secondary'}`}>
@@ -216,10 +216,10 @@ const toggleUserStatus = async (id) => {
         </span>
       </td>
       <td className="text-center">
-        <small>{formatDate(user.createdDate)}</small>
+        <small>{user.user_created ? formatDate(user.user_created) : 'N/A'}</small>
       </td>
       <td className="text-center">
-        <small>{user.lastLogin ? formatDate(user.lastLogin) : 'Never'}</small>
+        <small>{user.user_lastlogin ? formatDate(user.user_lastlogin) : 'Never'}</small>
       </td>
       <td className="text-center">
         <div className="btn-group" role="group">
@@ -231,19 +231,12 @@ const toggleUserStatus = async (id) => {
             <i className="fas fa-eye"></i>
           </button>
           <button 
-            className="btn btn-sm btn-outline-warning"
-            onClick={() => setEditingUser(user)}
-            title="Edit User"
+            className={`btn btn-sm ${user.status === 'active' ? 'btn-outline-danger' : 'btn-outline-success'}`}
+            onClick={() => toggleUserStatus(user.user_id)}
+            title={user.status === 'active' ? 'Archive User' : 'Restore User'}
           >
-            <i className="fas fa-edit"></i>
+            <i className={`fas ${user.status === 'active' ? 'fa-archive' : 'fa-undo'}`}></i>
           </button>
-          <button 
-          className={`btn btn-sm ${user.status === 'active' ? 'btn-outline-danger' : 'btn-outline-success'}`}
-          onClick={() => toggleUserStatus(user.id)} // Use toggleUserStatus from useAuth
-          title={user.status === 'active' ? 'Archive User' : 'Restore User'}
-          >
-          <i className={`fas ${user.status === 'active' ? 'fa-archive' : 'fa-undo'}`}></i>
-        </button>
         </div>
       </td>
     </tr>
@@ -498,7 +491,7 @@ const toggleUserStatus = async (id) => {
         <div className="modal-dialog modal-lg">
           <div className="modal-content">
             <div className="modal-header">
-              <h5 className="modal-title">User Details - {selectedUser.name}</h5>
+              <h5 className="modal-title">User Details - {selectedUser.fullname}</h5> {/* Changed */}
               <button type="button" className="btn-close" onClick={() => setSelectedUser(null)}></button>
             </div>
             <div className="modal-body">
@@ -509,11 +502,11 @@ const toggleUserStatus = async (id) => {
                     <tbody>
                       <tr>
                         <td><strong>User ID:</strong></td>
-                        <td>#{selectedUser.id}</td>
+                        <td>#{selectedUser.user_id}</td> {/* Changed */}
                       </tr>
                       <tr>
                         <td><strong>Name:</strong></td>
-                        <td>{selectedUser.name}</td>
+                        <td>{selectedUser.fullname}</td> {/* Changed */}
                       </tr>
                       <tr>
                         <td><strong>Email:</strong></td>
@@ -521,14 +514,12 @@ const toggleUserStatus = async (id) => {
                       </tr>
                       <tr>
                         <td><strong>Phone:</strong></td>
-                        <td>{selectedUser.phone || 'Not provided'}</td>
+                        <td>{selectedUser.contact || 'Not provided'}</td> {/* Changed */}
                       </tr>
                       <tr>
                         <td><strong>User Type:</strong></td>
                         <td>
-                          <span className={`badge ${getUserTypeBadge(selectedUser.type)}`}>
-                            {getUserTypeLabel(selectedUser.type)}
-                          </span>
+                          {getUserTypeLabel(selectedUser.user_type)}
                         </td>
                       </tr>
                     </tbody>
@@ -548,11 +539,11 @@ const toggleUserStatus = async (id) => {
                       </tr>
                       <tr>
                         <td><strong>Created:</strong></td>
-                        <td>{formatDate(selectedUser.createdDate)}</td>
+                        <td>{selectedUser.user_created ? formatDate(selectedUser.user_created) : 'N/A'}</td> {/* Changed */}
                       </tr>
                       <tr>
                         <td><strong>Last Login:</strong></td>
-                        <td>{selectedUser.lastLogin ? formatDate(selectedUser.lastLogin) : 'Never logged in'}</td>
+                        <td>{selectedUser.user_lastlogin ? formatDate(selectedUser.user_lastlogin) : 'Never logged in'}</td> {/* Changed */}
                       </tr>
                     </tbody>
                   </table>

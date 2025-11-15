@@ -10,7 +10,8 @@ function RestockInventory({
   editingProduct, 
   setEditingProduct, 
   selectedProduct, 
-  setSelectedProduct 
+  setSelectedProduct,
+  onProductAdded
 }) {
 
   // CRUD Functions
@@ -40,7 +41,7 @@ const updateProduct = (updatedProduct) => {
     updated_data: {
       product_name: updatedProduct.name,
       product_category: updatedProduct.category,
-      product_variant: updatedProduct.size,
+      product_variant: updatedProduct.size, 
       product_totalstock: Number(updatedProduct.stock),
       product_price: Number(updatedProduct.price),
       product_description: updatedProduct.description,
@@ -57,6 +58,10 @@ const updateProduct = (updatedProduct) => {
           : product
       ));
       setEditingProduct(null);
+
+      if (onProductAdded) {
+        onProductAdded();
+      }
 
       // --- Activity Log API call ---
       axios.post('http://localhost:5000/activity-log', {
@@ -79,27 +84,40 @@ const updateProduct = (updatedProduct) => {
 
 
   // Archive product function
-  const archiveProduct = (productId) => {
-    setInventory(inventory.map(product => 
-      product.id === productId ? {
-        ...product,
-        status: 'inactive',
-        archivedDate: new Date().toISOString()
-      } : product
-    ));
+  const archiveProduct = async (productId) => {
+      try {
+          const response = await axios.put(
+              `http://localhost:5000/archive-product/${productId}`,
+              { archiveAll: false }
+          );
+          
+          if (response.data.success && onProductAdded) {
+              onProductAdded();
+          }
+      } catch (error) {
+          console.error('Archive error:', error);
+          alert('Failed to archive product');
+      }
   };
 
-  // Restore product function (if needed later)
-  const restoreProduct = (productId) => {
-    setInventory(inventory.map(product => 
-      product.id === productId ? {
-        ...product,
-        status: 'active',
-        restoredDate: new Date().toISOString()
-      } : product
-    ));
+  // Restore product function
+  const restoreProduct = async (productId) => {
+      try {
+          const response = await axios.put(
+              `http://localhost:5000/restore-product/${productId}`,
+              { restoreAll: false }
+          );
+          
+          if (response.data.success && onProductAdded) {
+              onProductAdded();
+          }
+      } catch (error) {
+          console.error('Restore error:', error);
+          alert('Failed to restore product');
+      }
   };
-  
+
+  //MODALS
   const AddProductModal = () => {
     const [formData, setFormData] = useState({
       name: '',
@@ -114,7 +132,7 @@ const updateProduct = (updatedProduct) => {
       baseProductId: null // Will be auto-generated or user can specify
     });
 
-    // File upload states similar to checkout
+    
     const [productImage, setProductImage] = useState(null);
     const [productImagePreview, setProductImagePreview] = useState(null);
 
@@ -150,7 +168,7 @@ const updateProduct = (updatedProduct) => {
       }
     };
 
-    // Add this inside your AddProductModal component
+    
 
 const handleSubmit = async (e) => {
   e.preventDefault();
@@ -177,13 +195,20 @@ const handleSubmit = async (e) => {
       body: form,
     });
     const data = await res.json();
+    
     if (data && !data.error) {
-      // Optionally refresh inventory from backend here
       setShowAddModal(false);
+      alert('Product added successfully!');
+      
+      // ← Trigger refresh
+      if (onProductAdded) {
+        await onProductAdded();
+      }
     } else {
       alert('Failed to add product');
     }
   } catch (err) {
+    console.error('Error adding product:', err);
     alert('Error adding product');
   }
 };
@@ -516,63 +541,81 @@ const handleSubmit = async (e) => {
 
 const ArchiveModal = () => {
   // Archive by baseProductId - much simpler function
-  const archiveProductByBaseId = (baseProductId) => {
-    setInventory(inventory.map(product => 
-      product.baseProductId === baseProductId ? {
-        ...product,
-        status: 'inactive',
-        archivedDate: new Date().toISOString()
-      } : product
-    ));
+  const archiveProductByBaseId = async (baseProductId) => {
+      try {
+          const response = await axios.put(
+              `http://localhost:5000/archive-product/${baseProductId}`,
+              { archiveAll: true, baseProductId }
+          );
+          
+          if (response.data.success) {
+              // Refresh inventory from backend
+              if (onProductAdded) {
+                  onProductAdded();
+              }
+          }
+      } catch (error) {
+          console.error('Archive error:', error);
+          alert('Failed to archive product');
+      }
   };
 
-  const restoreProductByBaseId = (baseProductId) => {
-    setInventory(inventory.map(product => 
-      product.baseProductId === baseProductId ? {
-        ...product,
-        status: 'active',
-        restoredDate: new Date().toISOString()
-      } : product
-    ));
+  const restoreProductByBaseId = async (baseProductId) => {
+      try {
+          const response = await axios.put(
+              `http://localhost:5000/restore-product/${baseProductId}`,
+              { restoreAll: true, baseProductId }
+          );
+          
+          if (response.data.success) {
+              // Refresh inventory from backend
+              if (onProductAdded) {
+                  onProductAdded();
+              }
+          }
+      } catch (error) {
+          console.error('Restore error:', error);
+          alert('Failed to restore product');
+      }
   };
 
-  const handleArchiveWholeProduct = () => {
-    if (!selectedProduct || !selectedProduct.variants) return;
-    
-    const baseProductId = selectedProduct.variants[0].baseProductId;
-    const productName = selectedProduct.name;
-    const variantCount = selectedProduct.variants.length;
-    
-    const confirmation = window.confirm(
-      `Are you sure you want to archive all ${variantCount} variants of "${productName}"? ` +
-      'Archived items will be hidden from customers and cashiers but can be restored later.'
-    );
+const handleArchiveWholeProduct = async () => {
+  if (!selectedProduct || !selectedProduct.variants) return;
+  
+  const baseProductId = selectedProduct.variants[0].baseProductId;
+  const productName = selectedProduct.name;
+  const variantCount = selectedProduct.variants.length;
+  
+  const confirmation = window.confirm(
+    `Are you sure you want to archive all ${variantCount} variants of "${productName}"? ` +
+    'Archived items will be hidden from customers and cashiers but can be restored later.'
+  );
 
-    if (confirmation) {
-      archiveProductByBaseId(baseProductId);
-      setSelectedProduct(null);
-      alert(`All variants of "${productName}" archived successfully.`);
-    }
-  };
+  if (confirmation) {
+    await archiveProductByBaseId(baseProductId);
+    setSelectedProduct(null);
+    alert(`All variants of "${productName}" archived successfully.`);
+  }
+};
 
-  const handleRestoreWholeProduct = () => {
-    if (!selectedProduct || !selectedProduct.variants) return;
-    
-    const baseProductId = selectedProduct.variants[0].baseProductId;
-    const productName = selectedProduct.name;
-    const variantCount = selectedProduct.variants.length;
-    
-    const confirmation = window.confirm(
-      `Are you sure you want to restore all ${variantCount} variants of "${productName}"? ` +
-      'They will become visible to customers and cashiers again.'
-    );
+const handleRestoreWholeProduct = async () => {
+  if (!selectedProduct || !selectedProduct.variants) return;
+  
+  const baseProductId = selectedProduct.variants[0].baseProductId;
+  const productName = selectedProduct.name;
+  const variantCount = selectedProduct.variants.length;
+  
+  const confirmation = window.confirm(
+    `Are you sure you want to restore all ${variantCount} variants of "${productName}"? ` +
+    'They will become visible to customers and cashiers again.'
+  );
 
-    if (confirmation) {
-      restoreProductByBaseId(baseProductId);
-      setSelectedProduct(null);
-      alert(`All variants of "${productName}" restored successfully.`);
-    }
-  };
+  if (confirmation) {
+    await restoreProductByBaseId(baseProductId);
+    setSelectedProduct(null);
+    alert(`All variants of "${productName}" restored successfully.`);
+  }
+};
 
   if (!selectedProduct) return null;
 
@@ -636,10 +679,10 @@ const ArchiveModal = () => {
                 <button 
                   type="button" 
                   className="btn btn-success" 
-                  onClick={() => {
+                  onClick={async () => {
                     const confirmation = window.confirm('Are you sure you want to restore this product?');
                     if (confirmation) {
-                      restoreProduct(selectedProduct.id);
+                      await restoreProduct(selectedProduct.id);
                       setSelectedProduct(null);
                       alert('Product restored successfully.');
                     }
@@ -651,10 +694,10 @@ const ArchiveModal = () => {
                 <button 
                   type="button" 
                   className="btn btn-danger" 
-                  onClick={() => {
+                  onClick={async () => {
                     const confirmation = window.confirm('Are you sure you want to archive this product?');
                     if (confirmation) {
-                      archiveProduct(selectedProduct.id);
+                      await archiveProduct(selectedProduct.id);
                       setSelectedProduct(null);
                       alert('Product archived successfully.');
                     }
@@ -662,7 +705,7 @@ const ArchiveModal = () => {
                 >
                   <i className="fas fa-archive me-2"></i>Archive Product
                 </button>
-              )}
+                )}
             </div>
           </div>
         </div>
