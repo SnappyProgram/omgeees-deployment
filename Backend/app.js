@@ -696,11 +696,14 @@ app.put('/order/:orderId/status', (req, res) => {
     console.log('   Order ID:', orderId);
     console.log('   New Status:', status);
 
-    
+    // Get order details including items and current status
     const checkSql = `
-        SELECT order_id, order_number, status as current_status
-        FROM orders 
-        WHERE order_id = ? OR order_number = ?
+        SELECT 
+            o.order_id, o.order_number, o.status as current_status,
+            oi.product_id, oi.quantity
+        FROM orders o
+        LEFT JOIN order_items oi ON o.order_id = oi.order_id
+        WHERE o.order_id = ? OR o.order_number = ?
     `;
 
     db.query(checkSql, [orderId, orderId], (err, checkResult) => {
@@ -714,57 +717,156 @@ app.put('/order/:orderId/status', (req, res) => {
             return res.status(404).json({ error: "Order not found" });
         }
 
-        console.log('✅ Order found:', checkResult[0]);
-        console.log('   Current status:', checkResult[0].current_status);
+        const orderData = checkResult[0];
+        console.log('✅ Order found:', orderData);
+        console.log('   Current status:', orderData.current_status);
 
-        
-        const updateSql = `
-            UPDATE orders 
-            SET status = ?
-            WHERE order_id = ? OR order_number = ?
-        `;
+        // If changing to 'completed' and not already completed, deduct stock
+        if (status === 'completed' && orderData.current_status !== 'completed') {
+            console.log('📦 Deducting stock as order is being completed');
+            
+            // Update order status first
+            const updateSql = `
+                UPDATE orders 
+                SET status = ?
+                WHERE order_id = ? OR order_number = ?
+            `;
 
-        db.query(updateSql, [status, orderId, orderId], (err, result) => {
-            if (err) {
-                console.error('❌ Update status error:', err);
-                return res.status(500).json({ error: "Failed to update order status", details: err.message });
-            }
-
-            console.log('✅ Update result:', result);
-            console.log('   Affected rows:', result.affectedRows);
-
-            // Verify the update by fetching the order again
-            db.query(checkSql, [orderId, orderId], (err, verifyResult) => {
+            db.query(updateSql, [status, orderId, orderId], (err, result) => {
                 if (err) {
-                    console.error('⚠️ Verify error:', err);
-                } else {
-                    console.log('✅ Verified new status:', verifyResult[0]?.status);
+                    console.error('❌ Update status error:', err);
+                    return res.status(500).json({ error: "Failed to update order status", details: err.message });
                 }
 
-                // Log activity
-                const activitySql = `
-                    INSERT INTO activity (activity, user, type, timestamp, details)
-                    VALUES (?, ?, ?, NOW(), ?)
+                console.log('✅ Update result:', result);
+                console.log('   Affected rows:', result.affectedRows);
+
+                // Now deduct stock for each item
+                let updateCount = 0;
+                let hasError = false;
+                
+                // Get all items for this order
+                const itemsSql = `
+                    SELECT product_id, quantity
+                    FROM order_items
+                    WHERE order_id = ?
                 `;
+                
+                db.query(itemsSql, [orderData.order_id], (err, items) => {
+                    if (err) {
+                        hasError = true;
+                        console.error('❌ Failed to fetch order items:', err);
+                        return res.status(500).json({ error: "Failed to fetch order items", details: err.message });
+                    }
+                    
+                    if (items.length === 0) {
+                        completeStatusUpdate();
+                        return;
+                    }
+                    
+                    items.forEach(item => {
+                        const updateStockSql = `
+                            UPDATE product 
+                            SET 
+                                product_totalstock = product_totalstock - ?,
+                                product_totalsold = product_totalsold + ?
+                            WHERE product_id = ?
+                        `;
+                        
+                        db.query(updateStockSql, [item.quantity, item.quantity, item.product_id], (err) => {
+                            if (hasError) return;
+                            
+                            if (err) {
+                                hasError = true;
+                                console.error('❌ Stock update error:', err);
+                                return res.status(500).json({ error: "Stock update failed", details: err.message });
+                            }
+                            
+                            updateCount++;
+                            console.log(`✅ Stock deducted for product ${item.product_id}: -${item.quantity}`);
+                            
+                            if (updateCount === items.length && !hasError) {
+                                completeStatusUpdate();
+                            }
+                        });
+                    });
+                });
+                
+                function completeStatusUpdate() {
+                    // Log activity
+                    const activitySql = `
+                        INSERT INTO activity (activity, user, type, timestamp, details)
+                        VALUES (?, ?, ?, NOW(), ?)
+                    `;
 
-                db.query(activitySql, [
-                    'Updated Order Status',
-                    'admin',
-                    'order',
-                    `Order: ${orderId}, Status changed to: ${status}`
-                ], (err) => {
-                    if (err) console.error('⚠️ Activity log error:', err);
+                    db.query(activitySql, [
+                        'Updated Order Status',
+                        'admin',
+                        'order',
+                        `Order: ${orderId}, Status changed to: ${status} (Stock deducted)`
+                    ], (err) => {
+                        if (err) console.error('⚠️ Activity log error:', err);
 
-                    res.json({ 
-                        success: true, 
-                        status: status,
-                        affectedRows: result.affectedRows,
-                        orderId: orderId,
-                        message: `Order status updated to ${status}`
+                        res.json({ 
+                            success: true, 
+                            status: status,
+                            affectedRows: result.affectedRows,
+                            orderId: orderId,
+                            message: `Order status updated to ${status} and stock deducted`
+                        });
+                    });
+                }
+            });
+        } else {
+            // Just update status without stock deduction
+            const updateSql = `
+                UPDATE orders 
+                SET status = ?
+                WHERE order_id = ? OR order_number = ?
+            `;
+
+            db.query(updateSql, [status, orderId, orderId], (err, result) => {
+                if (err) {
+                    console.error('❌ Update status error:', err);
+                    return res.status(500).json({ error: "Failed to update order status", details: err.message });
+                }
+
+                console.log('✅ Update result:', result);
+                console.log('   Affected rows:', result.affectedRows);
+
+                // Verify the update by fetching the order again
+                db.query(checkSql, [orderId, orderId], (err, verifyResult) => {
+                    if (err) {
+                        console.error('⚠️ Verify error:', err);
+                    } else {
+                        console.log('✅ Verified new status:', verifyResult[0]?.current_status);
+                    }
+
+                    // Log activity
+                    const activitySql = `
+                        INSERT INTO activity (activity, user, type, timestamp, details)
+                        VALUES (?, ?, ?, NOW(), ?)
+                    `;
+
+                    db.query(activitySql, [
+                        'Updated Order Status',
+                        'admin',
+                        'order',
+                        `Order: ${orderId}, Status changed to: ${status}`
+                    ], (err) => {
+                        if (err) console.error('⚠️ Activity log error:', err);
+
+                        res.json({ 
+                            success: true, 
+                            status: status,
+                            affectedRows: result.affectedRows,
+                            orderId: orderId,
+                            message: `Order status updated to ${status}`
+                        });
                     });
                 });
             });
-        });
+        }
     });
 });
 
