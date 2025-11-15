@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import * as XLSX from 'xlsx';
+import { API_HOST } from '../../../config';
 
 function Reports() {
   const [completedOrders, setCompletedOrders] = useState([]);
@@ -12,7 +13,7 @@ function Reports() {
   // Fetch completed orders from backend
   useEffect(() => {
     setLoading(true);
-    fetch('https://omgeees-deployment.onrender.com/reports')
+    fetch(`${API_HOST}/reports`)
       .then(res => res.json())
       .then(data => {
         console.log('📊 Received reports data:', data);

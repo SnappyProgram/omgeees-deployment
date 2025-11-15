@@ -371,7 +371,7 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
           }
 
           console.log('🚀 Sending to backend...');
-          const response = await fetch(`https://omgeees-deployment.onrender.com/online-order`, {
+          const response = await fetch(`${API_HOST}/online-order`, {
             method: 'POST',
             body: formData
           });

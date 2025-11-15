@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 
 import axios from 'axios';
+import { API_HOST } from '../../../config';
 
 function Maintenance() {
   const [dbusers, setDbUsers] = useState([]);
@@ -18,7 +19,7 @@ function Maintenance() {
   useEffect(() => {
     const fetchUsers = async () => {
       try {
-        const res = await axios.get('https://omgeees-deployment.onrender.com/users');
+        const res = await axios.get(`${API_HOST}/users`);
         setDbUsers(res.data);
       } catch (error) {
         console.error("Error fetching users:", error);
@@ -73,7 +74,7 @@ const filteredUsers = useMemo(() => {
         user_type: newUser.type,
         status: 'active'
       };
-      const res = await axios.post('https://omgeees-deployment.onrender.com/add-users', payload);
+      const res = await axios.post(`${API_HOST}/add-users`, payload);
       
       // Map the response back to match database fields
       const mappedUser = {
@@ -98,7 +99,7 @@ const filteredUsers = useMemo(() => {
 // Update user details -nt
 const updateUser = async (updatedUser) => {
   try {
-    await axios.put(`https://omgeees-deployment.onrender.com/users`, updatedUser);
+    await axios.put(`${API_HOST}/users`, updatedUser);
     setDbUsers((prev) =>
       prev.map((u) => (u.id === updatedUser.id ? updatedUser : u))
     );
@@ -113,7 +114,7 @@ const toggleUserStatus = async (id) => {
     const user = dbusers.find((u) => u.user_id === id); // Changed from u.id
     const newStatus = user.status === "active" ? "archived" : "active";
     const updatedUser = { ...user, status: newStatus };
-    await axios.put(`https://omgeees-deployment.onrender.com/users/${id}`, updatedUser);
+    await axios.put(`${API_HOST}/users/${id}`, updatedUser);
     setDbUsers((prev) =>
       prev.map((u) => (u.user_id === id ? updatedUser : u)) // Changed from u.id
     );

@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import axios from 'axios';
 import OrderDetailsModal from './Details';
+import { API_HOST } from '../../../config';
 
 function Logs({ transactions = [], activities = [] }) {
   // Filter states
@@ -18,11 +19,11 @@ function Logs({ transactions = [], activities = [] }) {
 
   // Fetch orders and activities from backend on mount
   useEffect(() => {
-    axios.get('https://omgeees-deployment.onrender.commanage-orders')
+    axios.get(`${API_HOST}/manage-orders`)
       .then(res => setDbOrders(res.data))
       .catch(err => console.error('Failed to fetch orders:', err));
 
-    axios.get('https://omgeees-deployment.onrender.com/activity')
+    axios.get(`${API_HOST}/activity`)
       .then(res => setDbActivities(res.data))
       .catch(err => console.error('Failed to fetch activities:', err));
   }, []);

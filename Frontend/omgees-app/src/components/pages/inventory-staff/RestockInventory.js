@@ -88,7 +88,7 @@ const updateProduct = (updatedProduct) => {
   const archiveProduct = async (productId) => {
       try {
           const response = await axios.put(
-              `https://omgeees-deployment.onrender.com/archive-product/${productId}`,
+              `${API_HOST}/archive-product/${productId}`,
               { archiveAll: false }
           );
           
@@ -105,7 +105,7 @@ const updateProduct = (updatedProduct) => {
   const restoreProduct = async (productId) => {
       try {
           const response = await axios.put(
-              `https://omgeees-deployment.onrender.com/restore-product/${productId}`,
+              `${API_HOST}/restore-product/${productId}`,
               { restoreAll: false }
           );
           
@@ -191,7 +191,7 @@ const handleSubmit = async (e) => {
   }
 
   try {
-    const res = await fetch('https://omgeees-deployment.onrender.com/add-product', {
+    const res = await fetch(`${API_HOST}/add-product`, {
       method: 'POST',
       body: form,
     });
