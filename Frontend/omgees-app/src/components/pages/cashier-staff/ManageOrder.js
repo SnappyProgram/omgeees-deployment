@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { API_HOST } from '../../../config';
 
 function ManageOrder({ user, orders = [], onUpdateOrder }) {
   // Filter states
@@ -9,7 +10,6 @@ function ManageOrder({ user, orders = [], onUpdateOrder }) {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
-  const API_HOST = 'http://localhost:5000';
 
   const getImageSrc = (img) => {
   if (!img) return null;

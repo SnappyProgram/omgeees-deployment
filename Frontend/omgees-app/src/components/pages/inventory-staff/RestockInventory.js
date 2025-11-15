@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { API_HOST } from '../../../config';
 
 
 function RestockInventory({ 
@@ -50,7 +51,7 @@ const updateProduct = (updatedProduct) => {
     }
   };
 
-  axios.post('http://localhost:5000/update-stock', payload)
+  axios.post(`${API_HOST}/update-stock`, payload)
     .then(response => {
       setInventory(inventory.map(product =>
         product.id === updatedProduct.id
@@ -64,7 +65,7 @@ const updateProduct = (updatedProduct) => {
       }
 
       // --- Activity Log API call ---
-      axios.post('http://localhost:5000/activity-log', {
+      axios.post(`${API_HOST}/activity-log`, {
         activity: 'Updated Product',
         user: 'inventory-staff', // Replace with actual user if available
         type: 'inventory',
@@ -544,7 +545,7 @@ const ArchiveModal = () => {
   const archiveProductByBaseId = async (baseProductId) => {
       try {
           const response = await axios.put(
-              `http://localhost:5000/archive-product/${baseProductId}`,
+              `${API_HOST}/archive-product/${baseProductId}`,
               { archiveAll: true, baseProductId }
           );
           
@@ -563,7 +564,7 @@ const ArchiveModal = () => {
   const restoreProductByBaseId = async (baseProductId) => {
       try {
           const response = await axios.put(
-              `http://localhost:5000/restore-product/${baseProductId}`,
+              `${API_HOST}/restore-product/${baseProductId}`,
               { restoreAll: true, baseProductId }
           );
           

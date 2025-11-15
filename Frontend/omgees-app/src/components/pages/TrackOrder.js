@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../Authentication';
+import { API_HOST } from '../../config';
 import axios from 'axios';
 
 function TrackOrder() { 
@@ -21,7 +22,7 @@ function TrackOrder() {
         
         setLoading(true);
         try {
-            const url = `http://localhost:5000/customer/${userId}/orders`;
+            const url = `${API_HOST}/customer/${userId}/orders`;
             console.log('🌐 Fetching orders from:', url);
             console.log('👤 User ID:', userId);
             

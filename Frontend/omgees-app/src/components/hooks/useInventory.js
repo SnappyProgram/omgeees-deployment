@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
+import { API_HOST } from '../../config';
 
 const useInventory = (autoFetch = true) => {
   const [inventory, setInventory] = useState([]);
@@ -15,7 +16,7 @@ const useInventory = (autoFetch = true) => {
     size: product.product_variant ?? "",
     variant: product.product_variant ?? "",
     image: product.product_image
-      ? `http://localhost:5000/${product.product_image.replace(/^public\//, '').replace(/^\/?uploads\//, 'uploads/')}`
+      ? `${API_HOST}/${product.product_image.replace(/^public\//, '').replace(/^\/?uploads\//, 'uploads/')}`
       : "https://via.placeholder.com/150",
     description: product.product_description ?? "",
     supplier: product.product_supplier ?? "",
@@ -33,7 +34,7 @@ const useInventory = (autoFetch = true) => {
     setError(null);
     
     try {
-      const response = await axios.get('http://localhost:5000/inventory');
+      const response = await axios.get(`${API_HOST}/inventory`);
       console.log('Fetched inventory:', response.data);
       
       if (response.data && Array.isArray(response.data)) {
@@ -85,7 +86,7 @@ const useInventory = (autoFetch = true) => {
   const archiveProduct = useCallback(async (productId, archiveAll = false, baseProductId = null) => {
     try {
       const response = await axios.put(
-        `http://localhost:5000/archive-product/${productId}`,
+        `${API_HOST}/archive-product/${productId}`,
         { archiveAll, baseProductId }
       );
       
@@ -102,7 +103,7 @@ const useInventory = (autoFetch = true) => {
   const restoreProduct = useCallback(async (productId, restoreAll = false, baseProductId = null) => {
     try {
       const response = await axios.put(
-        `http://localhost:5000/restore-product/${productId}`,
+        `${API_HOST}/restore-product/${productId}`,
         { restoreAll, baseProductId }
       );
       

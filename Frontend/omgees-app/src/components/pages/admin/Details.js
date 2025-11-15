@@ -1,10 +1,9 @@
 import React from 'react';
 import 'bootstrap/dist/css/bootstrap.min.css';
+import { API_HOST } from '../../../config';
 
 const OrderDetailsModal = ({ show, onClose, order }) => {
   if (!order) return null;
-
-  const API_HOST = 'https://omgeees-deployment.onrender.com';
 
   const getImageSrc = (img) => {
     if (!img) return null;
