@@ -171,6 +171,9 @@ function CreateOrder({ user, onOrderComplete }) {
           onOrderComplete(completedOrder);
         }
 
+        // Refresh inventory once
+        await refreshInventory();
+
         // Show success message
         alert(
           `✅ Order completed successfully!\n\n` +
@@ -178,8 +181,6 @@ function CreateOrder({ user, onOrderComplete }) {
           `Total: ₱${getTotal().toLocaleString()}\n` +
           (paymentMethod === 'cash' ? `Change: ₱${getChange().toLocaleString()}` : '')
         );
-        // ← Use hook's refresh instead of manual fetch
-        await refreshInventory();
 
         // Reset form
         setCartItems([]);

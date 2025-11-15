@@ -42,6 +42,7 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
   const [paymentProof, setPaymentProof] = useState(null);
   const [paymentProofPreview, setPaymentProofPreview] = useState(null);
   const [stockWarnings, setStockWarnings] = useState([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   
   // Resolve image path saved by multer / stored in DB
   const getImageSrc = (img) => {
@@ -296,6 +297,12 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
   const handleSubmit = () => {
     console.log('=== ORDER SUBMISSION ===');
     
+    // Prevent double submission
+    if (isSubmitting) {
+      console.log('⏸️ Already submitting, ignoring duplicate click');
+      return;
+    }
+    
     if (!validateStock()) {
       alert('⚠️ Some items exceed available stock.\nPlease adjust quantities.');
       setCurrentStep(1);
@@ -317,6 +324,9 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
       alert('⚠️ Please complete payment information.');
       return;
     }
+
+    // Set submitting flag to prevent double clicks
+    setIsSubmitting(true);
 
     const processOrder = async () => {
         try {
@@ -405,11 +415,14 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
             `Thank you for shopping with OMGees!`
           );
           
+          // Reset submitting flag before navigation
+          setIsSubmitting(false);
           navigate('/');
           
         } catch (err) {
           console.error('❌ Error:', err);
           alert(`❌ Order Failed\n\n${err.message}\n\nPlease try again or contact support.`);
+          setIsSubmitting(false);
         }
       };
       
@@ -967,9 +980,17 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
                 <button 
                   className="btn btn-success btn-lg"
                   onClick={handleSubmit}
-                  disabled={!validateStep(4) || stockWarnings.length > 0}
+                  disabled={!validateStep(4) || stockWarnings.length > 0 || isSubmitting}
                 >
-                  <i className="fas fa-check me-2"></i>Place Order - ₱{getTotalPrice().toLocaleString()}
+                  {isSubmitting ? (
+                    <>
+                      <i className="fas fa-spinner fa-spin me-2"></i>Processing...
+                    </>
+                  ) : (
+                    <>
+                      <i className="fas fa-check me-2"></i>Place Order - ₱{getTotalPrice().toLocaleString()}
+                    </>
+                  )}
                 </button>
               )}
             </div>
