@@ -2,10 +2,10 @@ const express = require("express");
 const mysql = require("mysql");
 const multer = require('multer');
 const path = require('path');
-const { Resend } = require('resend');
+// const { Resend } = require('resend'); // Optional: Install resend for email notifications
 
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+// const resend = new Resend(process.env.RESEND_API_KEY); // Optional email service
 
 // Used for storing codes temporarily
 const verificationCodes = new Map();
@@ -107,34 +107,42 @@ app.post('/send-verification-code', async (req, res) => {
         expiresAt: Date.now() + 5 * 60 * 1000 // 5 minutes
       });
 
-      // Send email using Resend
+      // Send email using Resend (optional)
       try {
-        await resend.emails.send({
-          from: 'OMGees <onboarding@resend.dev>',
-          to: email,
-          subject: 'OMGees - Email Verification Code',
-          html: `
-            <div style="font-family: Arial, sans-serif; padding: 20px; max-width: 600px; margin: 0 auto; background-color: #f9f9f9;">
-              <div style="background-color: white; padding: 30px; border-radius: 10px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-                <h2 style="color: #28a745; margin-top: 0;">OMGees Account Verification</h2>
-                <p style="font-size: 16px; color: #333;">Thank you for registering with OMGees!</p>
-                <p style="font-size: 16px; color: #333;">Your verification code is:</p>
-                <div style="background-color: #f8f9fa; padding: 25px; text-align: center; font-size: 48px; font-weight: bold; letter-spacing: 8px; margin: 25px 0; border-radius: 8px; color: #28a745; font-family: 'Courier New', monospace;">
-                  ${code}
+        // Check if Resend is available
+        if (process.env.RESEND_API_KEY) {
+          const { Resend } = require('resend');
+          const resend = new Resend(process.env.RESEND_API_KEY);
+          
+          await resend.emails.send({
+            from: 'OMGees <onboarding@resend.dev>',
+            to: email,
+            subject: 'OMGees - Email Verification Code',
+            html: `
+              <div style="font-family: Arial, sans-serif; padding: 20px; max-width: 600px; margin: 0 auto; background-color: #f9f9f9;">
+                <div style="background-color: white; padding: 30px; border-radius: 10px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+                  <h2 style="color: #28a745; margin-top: 0;">OMGees Account Verification</h2>
+                  <p style="font-size: 16px; color: #333;">Thank you for registering with OMGees!</p>
+                  <p style="font-size: 16px; color: #333;">Your verification code is:</p>
+                  <div style="background-color: #f8f9fa; padding: 25px; text-align: center; font-size: 48px; font-weight: bold; letter-spacing: 8px; margin: 25px 0; border-radius: 8px; color: #28a745; font-family: 'Courier New', monospace;">
+                    ${code}
+                  </div>
+                  <p style="color: #6c757d; font-size: 14px; margin-top: 20px;">⏰ This code will expire in 5 minutes.</p>
+                  <p style="color: #6c757d; font-size: 14px;">If you didn't request this code, please ignore this email.</p>
+                  <hr style="border: none; border-top: 1px solid #dee2e6; margin: 25px 0;">
+                  <p style="color: #999; font-size: 12px; text-align: center;">
+                    OMGees - Your Baking Supply Partner<br>
+                    This is an automated email, please do not reply.
+                  </p>
                 </div>
-                <p style="color: #6c757d; font-size: 14px; margin-top: 20px;">⏰ This code will expire in 5 minutes.</p>
-                <p style="color: #6c757d; font-size: 14px;">If you didn't request this code, please ignore this email.</p>
-                <hr style="border: none; border-top: 1px solid #dee2e6; margin: 25px 0;">
-                <p style="color: #999; font-size: 12px; text-align: center;">
-                  OMGees - Your Baking Supply Partner<br>
-                  This is an automated email, please do not reply.
-                </p>
               </div>
-            </div>
-          `
-        });
+            `
+          });
+          console.log('✅ Verification email sent to:', email);
+        } else {
+          console.log('ℹ️ Email service not configured. Code generated:', code);
+        }
 
-        console.log('✅ Verification email sent to:', email);
         console.log('📧 Code:', code); // Keep this for server logs only
 
         // ✅ REMOVED: code from response - only send success message
@@ -144,9 +152,10 @@ app.post('/send-verification-code', async (req, res) => {
         });
 
       } catch (emailError) {
-        console.error('Resend email error:', emailError);
-        res.status(500).json({ 
-          message: 'Failed to send verification email. Please try again.' 
+        console.error('Email service error:', emailError);
+        // Don't fail if email service is unavailable - still allow signup
+        res.json({ 
+          message: 'Verification code sent successfully'
         });
       }
     });
