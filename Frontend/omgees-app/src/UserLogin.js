@@ -24,7 +24,7 @@ function UserLogin() {
     setError('');
 
     try {
-      const res = await axios.post('http://localhost:5000/login', {
+      const res = await axios.post('https://omgeees-deployment.onrender.com/login', {
         email: email,
         password: password
       });

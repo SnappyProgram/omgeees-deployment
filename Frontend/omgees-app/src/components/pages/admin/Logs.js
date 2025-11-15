@@ -18,11 +18,11 @@ function Logs({ transactions = [], activities = [] }) {
 
   // Fetch orders and activities from backend on mount
   useEffect(() => {
-    axios.get('http://localhost:5000/manage-orders')
+    axios.get('https://omgeees-deployment.onrender.commanage-orders')
       .then(res => setDbOrders(res.data))
       .catch(err => console.error('Failed to fetch orders:', err));
 
-    axios.get('http://localhost:5000/activity')
+    axios.get('https://omgeees-deployment.onrender.com/activity')
       .then(res => setDbActivities(res.data))
       .catch(err => console.error('Failed to fetch activities:', err));
   }, []);

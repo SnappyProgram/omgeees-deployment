@@ -42,7 +42,7 @@ const ensureItemsArray = (items) => {
 
 
   useEffect(() => {
-  axios.get('http://localhost:5000/manage-orders')
+  axios.get('https://omgeees-deployment.onrender.com/manage-orders')
     .then(res => {
       const orders = res.data.map(order => {
         let customerObj = {};
@@ -75,7 +75,7 @@ const updateOrderStatus = async (orderId, newStatus) => {
   console.log('Updating status for:', orderId, 'to:', newStatus);
   
   try {
-    const response = await axios.put(`http://localhost:5000/order/${orderId}/status`, {
+    const response = await axios.put(`https://omgeees-deployment.onrender.com/${orderId}/status`, {
       status: newStatus
     });
 

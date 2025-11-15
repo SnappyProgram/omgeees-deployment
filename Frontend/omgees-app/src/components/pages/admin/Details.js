@@ -4,7 +4,7 @@ import 'bootstrap/dist/css/bootstrap.min.css';
 const OrderDetailsModal = ({ show, onClose, order }) => {
   if (!order) return null;
 
-  const API_HOST = 'http://localhost:5000';
+  const API_HOST = 'https://omgeees-deployment.onrender.com';
 
   const getImageSrc = (img) => {
     if (!img) return null;

@@ -42,7 +42,7 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
   const [stockWarnings, setStockWarnings] = useState([]);
   
   // Resolve image path saved by multer / stored in DB
-  const API_HOST = 'http://localhost:5000';
+  const API_HOST = 'https://omgeees-deployment.onrender.com';
   const getImageSrc = (img) => {
     if (!img) return 'https://via.placeholder.com/150';
     if (typeof img === 'string' && img.startsWith('http')) return img;
@@ -370,7 +370,7 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
           }
 
           console.log('🚀 Sending to backend...');
-          const response = await fetch('http://localhost:5000/online-order', {
+          const response = await fetch('https://omgeees-deployment.onrender.com/online-order', {
             method: 'POST',
             body: formData
           });

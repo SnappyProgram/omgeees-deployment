@@ -12,7 +12,7 @@ function Reports() {
   // Fetch completed orders from backend
   useEffect(() => {
     setLoading(true);
-    fetch('http://localhost:5000/reports')
+    fetch('https://omgeees-deployment.onrender.com/reports')
       .then(res => res.json())
       .then(data => {
         console.log('📊 Received reports data:', data);
