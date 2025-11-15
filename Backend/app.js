@@ -377,6 +377,7 @@ app.post('/add-order', (req, res) => {
                 
                 let updateCount = 0;
                 let hasError = false;
+                const stockUpdates = [];
                 
                 order.items.forEach(item => {
                     const productId = item.id || item.product_id;
@@ -390,22 +391,29 @@ app.post('/add-order', (req, res) => {
                         WHERE product_id = ?
                     `;
                     
-                    db.query(updateSql, [quantity, quantity, productId], (err) => {
-                        if (hasError) return;
-                        
-                        if (err) {
-                            hasError = true;
-                            console.error('Stock update error:', err);
-                            return res.status(500).json({ error: "Stock update failed", details: err.message });
-                        }
-                        
-                        updateCount++;
-                        
-                        if (updateCount === order.items.length && !hasError) {
-                            completeOrder();
-                        }
-                    });
+                    stockUpdates.push(new Promise((resolve, reject) => {
+                        db.query(updateSql, [quantity, quantity, productId], (err) => {
+                            if (err) {
+                                console.error(`❌ Stock update error for product ${productId}:`, err);
+                                reject(err);
+                            } else {
+                                console.log(`✅ Stock deducted for product ${productId}: -${quantity}`);
+                                resolve();
+                            }
+                        });
+                    }));
                 });
+                
+                Promise.all(stockUpdates)
+                    .then(() => {
+                        console.log('✅ All stock updates completed');
+                        completeOrder();
+                    })
+                    .catch((err) => {
+                        hasError = true;
+                        console.error('Stock update failed:', err);
+                        return res.status(500).json({ error: "Stock update failed", details: err.message });
+                    });
             } else {
                 console.log('ℹ️ Order not completed yet, stock will be deducted when status changes to "completed"');
                 completeOrder();
