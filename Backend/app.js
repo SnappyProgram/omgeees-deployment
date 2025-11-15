@@ -14,21 +14,44 @@ app.use(cors());
 // Serve static files from the uploads directory
 app.use('/uploads', express.static('public/uploads'));
 
-// database connection
-const db = mysql.createConnection({
+// database connection with auto-reconnect handler
+let db;
+const dbConfig = {
     host: process.env.DB_HOST || 'localhost',
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'omgees-app'
-})
-// Connect to the database
-db.connect((err) => {
-    if(err) {
-        console.log('Database connection error:', err);
-    } else {
-        console.log('Connected to the database');
-    }
-});
+};
+
+function handleDisconnect() {
+    db = mysql.createConnection(dbConfig);
+
+    db.connect((err) => {
+        if (err) {
+            console.error('Database connection error:', err);
+            // Try to reconnect after a short delay
+            setTimeout(handleDisconnect, 2000);
+        } else {
+            console.log('Connected to the database');
+        }
+    });
+
+    // If the connection is lost, try to reconnect
+    db.on('error', (err) => {
+        console.error('Database error:', err);
+        // Recommended: only reconnect on connection loss or fatal errors
+        if (err && (err.code === 'PROTOCOL_CONNECTION_LOST' || err.fatal)) {
+            console.log('Reconnecting to database...');
+            handleDisconnect();
+        } else {
+            // Bubble up other errors so they can be handled elsewhere or crash the app
+            throw err;
+        }
+    });
+}
+
+// Initialize connection
+handleDisconnect();
 
 // Image upload configuration
 const storage = multer.diskStorage({
