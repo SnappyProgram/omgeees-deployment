@@ -162,147 +162,126 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
     }
 
     const paymentProofPath = req.file ? `/uploads/${req.file.filename}` : null;
+    const orderNumber = `ORD-${Date.now()}`;
 
-    db.beginTransaction((err) => {
+    const customer = order.customer || {};
+    const customerName = (customer.name || 'Guest').trim();
+    const customerEmail = (customer.email || '').trim() || null;
+    const customerPhone = (customer.contact || '').trim() || null;
+    const customerAddress = (customer.address || '').trim() || null;
+
+    const orderSql = `
+        INSERT INTO orders (
+            order_number, order_type, user_id, 
+            customer_name, customer_email, customer_phone, customer_address,
+            subtotal, shipping_fee, total, 
+            status, payment_method, payment_status, payment_proof, payment_reference,
+            shipping_method, order_notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `;
+
+    const shipping = order.shipping || {};
+    const payment = order.payment || {};
+    const subtotal = order.total - (shipping.fee || 0);
+    
+    const orderValues = [
+        orderNumber,
+        order.type || 'online',
+        order.userId || null,
+        customerName,
+        customerEmail,
+        customerPhone,
+        customerAddress,
+        subtotal,
+        shipping.fee || 0,
+        order.total,
+        order.status || 'pending',
+        payment.method || 'cash',
+        payment.method === 'cash' ? 'unpaid' : 'paid',
+        paymentProofPath,
+        payment.referenceNumber || null,
+        shipping.method || null,
+        order.notes || null
+    ];
+    
+    console.log('📝 Storing order with user_id:', order.userId);
+
+    db.query(orderSql, orderValues, (err, orderResult) => {
         if (err) {
-            console.error('Transaction error:', err.message);
-            return res.status(500).json({ error: "Transaction failed" });
+            console.error('Insert error:', err.message);
+            return res.status(500).json({ error: "Failed to create order" });
         }
 
-        const orderNumber = `ORD-${Date.now()}`;
+        const orderId = orderResult.insertId;
 
-        const customer = order.customer || {};
-        const customerName = (customer.name || 'Guest').trim();
-        const customerEmail = (customer.email || '').trim() || null;
-        const customerPhone = (customer.contact || '').trim() || null;
-        const customerAddress = (customer.address || '').trim() || null;
-
-        const orderSql = `
-            INSERT INTO orders (
-                order_number, order_type, user_id, 
-                customer_name, customer_email, customer_phone, customer_address,
-                subtotal, shipping_fee, total, 
-                status, payment_method, payment_status, payment_proof, payment_reference,
-                shipping_method, order_notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        const orderItemSql = `
+            INSERT INTO order_items (
+                order_id, product_id, product_name, product_variant,
+                price, quantity, subtotal
+            ) VALUES ?
         `;
 
-        const shipping = order.shipping || {};
-        const payment = order.payment || {};
-        const subtotal = order.total - (shipping.fee || 0);
-        
-        const orderValues = [
-            orderNumber,
-            order.type || 'online',
-            order.userId || null,
-            customerName,
-            customerEmail,
-            customerPhone,
-            customerAddress,
-            subtotal,
-            shipping.fee || 0,
-            order.total,
-            order.status || 'pending',
-            payment.method || 'cash',
-            payment.method === 'cash' ? 'unpaid' : 'paid',
-            paymentProofPath,
-            payment.referenceNumber || null,
-            shipping.method || null,
-            order.notes || null
-        ];
-        
-        console.log('📝 Storing order with user_id:', order.userId);
+        const itemValues = items.map(item => [
+            orderId,
+            item.id,
+            item.name,
+            item.selectedVariant ? JSON.stringify(item.selectedVariant) : null,
+            item.price,
+            item.quantity,
+            item.price * item.quantity
+        ]);
 
-        db.query(orderSql, orderValues, (err, orderResult) => {
+        console.log('📦 Inserting items:', itemValues);
+
+        db.query(orderItemSql, [itemValues], (err) => {
             if (err) {
-                return db.rollback(() => {
-                    console.error('Insert error:', err.message);
-                    res.status(500).json({ error: "Failed to create order" });
-                });
+                console.error('Items error:', err.message);
+                return res.status(500).json({ error: "Failed to add items" });
             }
 
-            const orderId = orderResult.insertId;
+            // ✅ Stock will only be deducted when order is completed
+            console.log('ℹ️ Stock will be deducted when order status changes to "completed"');
 
-            const orderItemSql = `
-                INSERT INTO order_items (
-                    order_id, product_id, product_name, product_variant,
-                    price, quantity, subtotal
-                ) VALUES ?
+            // Log activity
+            const activitySql = `
+                INSERT INTO activity (activity, user, type, timestamp, details) 
+                VALUES (?, ?, ?, NOW(), ?)
             `;
 
-            const itemValues = items.map(item => [
-                orderId,
-                item.id,
-                item.name,
-                item.selectedVariant ? JSON.stringify(item.selectedVariant) : null,
-                item.price,
-                item.quantity,
-                item.price * item.quantity
-            ]);
+            db.query(activitySql, [
+                'Created Order',
+                customerEmail || customerName,
+                'order',
+                `Order: ${orderNumber}, Total: ₱${order.total}, Status: pending`
+            ], (err) => {
+                if (err) console.error('Activity log error:', err.message);
 
-            console.log('📦 Inserting items:', itemValues);
-
-            db.query(orderItemSql, [itemValues], (err) => {
-                if (err) {
-                    return db.rollback(() => {
-                        console.error('Items error:', err.message);
-                        res.status(500).json({ error: "Failed to add items" });
-                    });
-                }
-
-                // ✅ REMOVED STOCK DEDUCTION - Stock will only be deducted when order is completed
-                console.log('ℹ️ Stock will be deducted when order status changes to "completed"');
-
-                // Log activity
-                const activitySql = `
-                    INSERT INTO activity (activity, user, type, timestamp, details) 
-                    VALUES (?, ?, ?, NOW(), ?)
-                `;
-
-                db.query(activitySql, [
-                    'Created Order',
-                    customerEmail || customerName,
-                    'order',
-                    `Order: ${orderNumber}, Total: ₱${order.total}, Status: pending`
-                ], (err) => {
-                    if (err) console.error('Activity log error:', err.message);
-
-                    db.commit((err) => {
-                        if (err) {
-                            return db.rollback(() => {
-                                console.error('Commit error:', err.message);
-                                res.status(500).json({ error: "Commit failed" });
-                            });
-                        }
-
-                        console.log('✅ ORDER COMPLETE:', orderNumber);
-                        
-                        return res.json({ 
-                            success: true,
-                            orderId: orderNumber,
-                            orderNumber: orderNumber,
-                            orderType: order.type || 'online',
-                            customer: {
-                                name: customerName,
-                                username: customerName,
-                                email: customerEmail,
-                                phone: customerPhone,
-                                address: customerAddress
-                            },
-                            items: items,
-                            total: order.total,
-                            status: order.status || 'pending',
-                            timestamp: new Date().toISOString(),
-                            date: new Date().toISOString(),
-                            payment: {
-                                method: payment.method,
-                                status: payment.method === 'cash' ? 'unpaid' : 'paid'
-                            },
-                            shipping: shipping,
-                            notes: order.notes,
-                            paymentProof: paymentProofPath
-                        });
-                    });
+                console.log('✅ ORDER COMPLETE:', orderNumber);
+                
+                return res.json({ 
+                    success: true,
+                    orderId: orderNumber,
+                    orderNumber: orderNumber,
+                    orderType: order.type || 'online',
+                    customer: {
+                        name: customerName,
+                        username: customerName,
+                        email: customerEmail,
+                        phone: customerPhone,
+                        address: customerAddress
+                    },
+                    items: items,
+                    total: order.total,
+                    status: order.status || 'pending',
+                    timestamp: new Date().toISOString(),
+                    date: new Date().toISOString(),
+                    payment: {
+                        method: payment.method,
+                        status: payment.method === 'cash' ? 'unpaid' : 'paid'
+                    },
+                    shipping: shipping,
+                    notes: order.notes,
+                    paymentProof: paymentProofPath
                 });
             });
         });
@@ -320,164 +299,142 @@ app.post('/add-order', (req, res) => {
         return res.status(400).json({ error: "No items in order" });
     }
     
-    db.beginTransaction((err) => {
+    const orderNumber = order.orderId || `ORD-${Date.now()}`;
+    const cashierName = order.cashierName || 'Cashier';
+    
+    const subtotal = order.items.reduce((sum, item) => 
+        sum + (parseFloat(item.price) * parseInt(item.quantity)), 0
+    );
+    
+    const orderSql = `
+        INSERT INTO orders (
+            order_number, order_type, user_id,
+            customer_name, customer_email, customer_phone, customer_address,
+            subtotal, shipping_fee, total,
+            status, payment_method, payment_status,
+            shipping_method, order_notes, cashier_name
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `;
+    
+    const orderValues = [
+        orderNumber,
+        'in-store',
+        null,
+        cashierName,
+        null,
+        null,
+        null,
+        subtotal,
+        0,
+        order.total || subtotal,
+        order.status || 'completed',
+        order.paymentMethod || 'cash',
+        'paid',
+        null,
+        order.notes || null,
+        cashierName
+    ];
+    
+    db.query(orderSql, orderValues, (err, orderResult) => {
         if (err) {
-            console.error('Transaction error:', err);
-            return res.status(500).json({ error: "Transaction failed" });
+            console.error('Order insert error:', err);
+            return res.status(500).json({ error: "Failed to create order", details: err.message });
         }
         
-        const orderNumber = order.orderId || `ORD-${Date.now()}`;
-        const cashierName = order.cashierName || 'Cashier';
+        const orderId = orderResult.insertId;
+        console.log('✅ Order created with ID:', orderId);
         
-        const subtotal = order.items.reduce((sum, item) => 
-            sum + (parseFloat(item.price) * parseInt(item.quantity)), 0
-        );
-        
-        const orderSql = `
-            INSERT INTO orders (
-                order_number, order_type, user_id,
-                customer_name, customer_email, customer_phone, customer_address,
-                subtotal, shipping_fee, total,
-                status, payment_method, payment_status,
-                shipping_method, order_notes, cashier_name
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        const orderItemSql = `
+            INSERT INTO order_items (
+                order_id, product_id, product_name, product_variant,
+                price, quantity, subtotal
+            ) VALUES ?
         `;
         
-        const orderValues = [
-            orderNumber,
-            'in-store',
-            null,
-            cashierName,
-            null,
-            null,
-            null,
-            subtotal,
-            0,
-            order.total || subtotal,
-            order.status || 'completed',  // In-store orders are typically completed immediately
-            order.paymentMethod || 'cash',
-            'paid',
-            null,
-            order.notes || null,
-            cashierName
-        ];
+        const itemValues = order.items.map(item => [
+            orderId,
+            item.id || item.product_id,
+            item.name || item.product_name,
+            item.variant ? JSON.stringify(item.variant) : null,
+            item.price,
+            item.quantity,
+            item.price * item.quantity
+        ]);
         
-        db.query(orderSql, orderValues, (err, orderResult) => {
+        db.query(orderItemSql, [itemValues], (err) => {
             if (err) {
-                return db.rollback(() => {
-                    console.error('Order insert error:', err);
-                    res.status(500).json({ error: "Failed to create order", details: err.message });
-                });
+                console.error('Order items insert error:', err);
+                return res.status(500).json({ error: "Failed to add order items", details: err.message });
             }
             
-            const orderId = orderResult.insertId;
-            console.log('✅ Order created with ID:', orderId);
+            console.log('✅ Order items added');
             
-            const orderItemSql = `
-                INSERT INTO order_items (
-                    order_id, product_id, product_name, product_variant,
-                    price, quantity, subtotal
-                ) VALUES ?
-            `;
+            // ✅ ONLY DEDUCT STOCK IF ORDER STATUS IS 'completed'
+            const orderStatus = order.status || 'completed';
             
-            const itemValues = order.items.map(item => [
-                orderId,
-                item.id || item.product_id,
-                item.name || item.product_name,
-                item.variant ? JSON.stringify(item.variant) : null,
-                item.price,
-                item.quantity,
-                item.price * item.quantity
-            ]);
-            
-            db.query(orderItemSql, [itemValues], (err) => {
-                if (err) {
-                    return db.rollback(() => {
-                        console.error('Order items insert error:', err);
-                        res.status(500).json({ error: "Failed to add order items", details: err.message });
-                    });
-                }
+            if (orderStatus === 'completed') {
+                console.log('📦 Deducting stock for completed in-store order');
                 
-                console.log('✅ Order items added');
+                let updateCount = 0;
+                let hasError = false;
                 
-                // ✅ ONLY DEDUCT STOCK IF ORDER STATUS IS 'completed'
-                const orderStatus = order.status || 'completed';
-                
-                if (orderStatus === 'completed') {
-                    console.log('📦 Deducting stock for completed in-store order');
+                order.items.forEach(item => {
+                    const productId = item.id || item.product_id;
+                    const quantity = item.quantity;
                     
-                    let updateCount = 0;
-                    let hasError = false;
-                    
-                    order.items.forEach(item => {
-                        const productId = item.id || item.product_id;
-                        const quantity = item.quantity;
-                        
-                        const updateSql = `
-                            UPDATE product 
-                            SET 
-                                product_totalstock = product_totalstock - ?,
-                                product_totalsold = product_totalsold + ?
-                            WHERE product_id = ?
-                        `;
-                        
-                        db.query(updateSql, [quantity, quantity, productId], (err) => {
-                            if (hasError) return;
-                            
-                            if (err) {
-                                hasError = true;
-                                return db.rollback(() => {
-                                    console.error('Stock update error:', err);
-                                    res.status(500).json({ error: "Stock update failed", details: err.message });
-                                });
-                            }
-                            
-                            updateCount++;
-                            
-                            if (updateCount === order.items.length && !hasError) {
-                                completeOrder();
-                            }
-                        });
-                    });
-                } else {
-                    console.log('ℹ️ Order not completed yet, stock will be deducted when status changes to "completed"');
-                    completeOrder();
-                }
-                
-                function completeOrder() {
-                    const activitySql = `
-                        INSERT INTO activity (activity, user, type, timestamp, details)
-                        VALUES (?, ?, ?, NOW(), ?)
+                    const updateSql = `
+                        UPDATE product 
+                        SET 
+                            product_totalstock = product_totalstock - ?,
+                            product_totalsold = product_totalsold + ?
+                        WHERE product_id = ?
                     `;
                     
-                    db.query(activitySql, [
-                        'Created In-Store Order',
-                        cashierName,
-                        'order',
-                        `Order: ${orderNumber}, Total: ₱${order.total || subtotal}, Status: ${orderStatus}`
-                    ], (err) => {
-                        if (err) console.error('Activity log error:', err);
+                    db.query(updateSql, [quantity, quantity, productId], (err) => {
+                        if (hasError) return;
                         
-                        db.commit((err) => {
-                            if (err) {
-                                return db.rollback(() => {
-                                    console.error('Commit error:', err);
-                                    res.status(500).json({ error: "Commit failed", details: err.message });
-                                });
-                            }
-                            
-                            console.log('✅ IN-STORE ORDER COMPLETE:', orderNumber);
-                            
-                            res.json({
-                                success: true,
-                                orderId: orderNumber,
-                                orderNumber: orderNumber,
-                                message: 'Order created successfully'
-                            });
-                        });
+                        if (err) {
+                            hasError = true;
+                            console.error('Stock update error:', err);
+                            return res.status(500).json({ error: "Stock update failed", details: err.message });
+                        }
+                        
+                        updateCount++;
+                        
+                        if (updateCount === order.items.length && !hasError) {
+                            completeOrder();
+                        }
                     });
-                }
-            });
+                });
+            } else {
+                console.log('ℹ️ Order not completed yet, stock will be deducted when status changes to "completed"');
+                completeOrder();
+            }
+            
+            function completeOrder() {
+                const activitySql = `
+                    INSERT INTO activity (activity, user, type, timestamp, details)
+                    VALUES (?, ?, ?, NOW(), ?)
+                `;
+                
+                db.query(activitySql, [
+                    'Created In-Store Order',
+                    cashierName,
+                    'order',
+                    `Order: ${orderNumber}, Total: ₱${order.total || subtotal}, Status: ${orderStatus}`
+                ], (err) => {
+                    if (err) console.error('Activity log error:', err);
+                    
+                    console.log('✅ IN-STORE ORDER COMPLETE:', orderNumber);
+                    
+                    res.json({
+                        success: true,
+                        orderId: orderNumber,
+                        orderNumber: orderNumber,
+                        message: 'Order created successfully'
+                    });
+                });
+            }
         });
     });
 });
