@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
-import { API_HOST } from '../../../config';
 
 function ManageOrder({ user, orders = [], onUpdateOrder }) {
   // Filter states
@@ -10,6 +9,7 @@ function ManageOrder({ user, orders = [], onUpdateOrder }) {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const API_HOST = 'https://omgeees-deployment.onrender.com';
 
   const getImageSrc = (img) => {
   if (!img) return null;
@@ -42,7 +42,7 @@ const ensureItemsArray = (items) => {
 
 
   useEffect(() => {
-  axios.get('https://omgeees-deployment.onrender.com/manage-orders')
+  axios.get(`${API_HOST}/manage-orders`)
     .then(res => {
       const orders = res.data.map(order => {
         let customerObj = {};
@@ -75,7 +75,19 @@ const updateOrderStatus = async (orderId, newStatus) => {
   console.log('Updating status for:', orderId, 'to:', newStatus);
   
   try {
-    const response = await axios.put(`https://omgeees-deployment.onrender.com/${orderId}/status`, {
+    // Find the order to get the correct order_id (database primary key)
+    const orderToUpdate = dborders.find(order => 
+      order.orderId === orderId || order.order_id === orderId
+    );
+    
+    if (!orderToUpdate) {
+      console.error('Order not found in local state');
+      alert('Order not found. Please refresh the page.');
+      return;
+    }
+
+    // Use the database order_id (numeric primary key) for the API call
+    const response = await axios.put(`${API_HOST}/order/${orderToUpdate.order_id}/status`, {
       status: newStatus
     });
 
@@ -83,8 +95,8 @@ const updateOrderStatus = async (orderId, newStatus) => {
 
     if (response.data.success) {
       const updatedOrders = dborders.map(order => {
-        if (order.order_id === orderId || order.orderId === orderId) {
-          console.log('Found matching order, updating status');
+        if (order.order_id === orderToUpdate.order_id) {
+          console.log('Found matching order, updating status from', order.status, 'to', newStatus);
           return { ...order, status: newStatus };
         }
         return order;
@@ -92,7 +104,7 @@ const updateOrderStatus = async (orderId, newStatus) => {
       
       setDborders(updatedOrders);
       
-      if (selectedOrder && (selectedOrder.order_id === orderId || selectedOrder.orderId === orderId)) {
+      if (selectedOrder && selectedOrder.order_id === orderToUpdate.order_id) {
         setSelectedOrder({ ...selectedOrder, status: newStatus });
       }
 
@@ -411,8 +423,7 @@ const updateOrderStatus = async (orderId, newStatus) => {
                   className="form-select form-select-sm"
                   value={selectedOrder.status}
                   onChange={(e) => {
-                      updateOrderStatus(selectedOrder.orderId, e.target.value);
-                      setSelectedOrder({...selectedOrder, status: e.target.value});
+                      updateOrderStatus(selectedOrder.order_id, e.target.value);
                   }}
                 >
                   <option value="pending">Pending</option>

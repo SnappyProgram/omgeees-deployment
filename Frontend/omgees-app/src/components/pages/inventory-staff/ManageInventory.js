@@ -162,7 +162,7 @@ function ManageInventory({ user, onInventoryUpdate, initialInventory = [], onIni
     switch (status) {
       case 'Out of Stock': return 'danger';
       case 'Low Stock': return 'warning';
-      case 'Medium Stock': return 'info';
+      case 'Medium Stock': return 'warning';
       case 'Archived': return 'secondary';
       default: return 'success';
     }
@@ -232,22 +232,14 @@ function ManageInventory({ user, onInventoryUpdate, initialInventory = [], onIni
           <button className="btn btn-outline-danger" onClick={resetFilters}>
             <i className="bi bi-arrow-clockwise"></i> Reset
           </button>
-          <div className="ms-auto d-flex gap-1">
-            <span className="badge bg-success">
-              {inventory.filter(p => getStockStatus(p.stock, p.lowStockThreshold).status === 'In Stock').length} In Stock
-            </span>
-            <span className="badge bg-warning">
-              {inventory.filter(p => {
-                const status = getStockStatus(p.stock, p.lowStockThreshold).status;
-                return status === 'Low Stock' || status === 'Medium Stock';
-              }).length} Low/Medium
-            </span>
-            <span className="badge bg-danger">
-              {inventory.filter(p => getStockStatus(p.stock, p.lowStockThreshold).status === 'Out of Stock').length} Out of Stock
-            </span>
-          </div>
+          <button className="btn btn-outline-success" onClick={() => setShowAddModal(true)}>
+            <i className="fas fa-plus me-2"></i>Add Product
+          </button>
+             <button className="btn btn-outline-success" onClick={() => setShowExportConfirm(true)}>
+            <i className="fas fa-file-excel me-2"></i>Export to Excel
+          </button>
         </div>
-      </div>
+      </div>                  
     </div>
   );
 
@@ -277,7 +269,7 @@ function ManageInventory({ user, onInventoryUpdate, initialInventory = [], onIni
         )}
       </td>
       <td className="text-center">
-        <span className="badge bg-secondary">{productGroup.category}</span>
+        <span>{productGroup.category}</span>
       </td>
       <td className="text-center">
         {productGroup.variants.length}
@@ -290,9 +282,7 @@ function ManageInventory({ user, onInventoryUpdate, initialInventory = [], onIni
       <td className="text-center">{productGroup.totalStock}</td>
       <td className="text-center">{productGroup.totalSold}</td>
       <td className="text-center">
-        <span className={`badge bg-${getStatusColor(productGroup.overallStatus)}`}>
-          {productGroup.overallStatus}
-        </span>
+        <span>{productGroup.overallStatus}</span>
       </td>
       <td className="text-center">
         <div className="btn-group" role="group">
@@ -539,19 +529,8 @@ function ManageInventory({ user, onInventoryUpdate, initialInventory = [], onIni
               <div className="card-header bg-white border-0 pb-4">
                 <div className="d-flex justify-content-between align-items-center mb-3">
                   <h2 className="mb-0">Inventory Management</h2>
-                  <div className="d-flex gap-2 align-items-center">
-                    <span className="badge bg-primary">{productSummary.length} product groups</span>
-                    <span className="badge bg-info">{filteredProducts.length} total variants</span>
-                    <button className="btn btn-success btn-sm" onClick={() => setShowAddModal(true)}>
-                      <i className="fas fa-plus me-1"></i>Add Product
-                    </button>
-                    <button className="btn btn-success" onClick={() => setShowExportConfirm(true)}>
-                      <i className="fas fa-file-excel me-2"></i>Export to Excel
-                    </button>
-                  </div>
                 </div>
                 {renderFilters()}
-                
               </div>
               
               {/* Inventory Body - Table */}
