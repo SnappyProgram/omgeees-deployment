@@ -16,6 +16,8 @@ app.use('/uploads', express.static('public/uploads'));
 
 // database connection with auto-reconnect handler
 let db;
+let reconnectAttempts = 0;
+const MAX_RECONNECT_DELAY = 30000; // max 30 seconds between retries
 const dbConfig = {
     host: process.env.DB_HOST || 'localhost',
     user: process.env.DB_USER || 'root',
@@ -28,23 +30,28 @@ function handleDisconnect() {
 
     db.connect((err) => {
         if (err) {
-            console.error('Database connection error:', err);
-            // Try to reconnect after a short delay
-            setTimeout(handleDisconnect, 2000);
+            console.error('[DB] Connection error:', err.message || err.code);
+            reconnectAttempts++;
+            // Exponential backoff with max cap: 2s, 4s, 8s, ... up to 30s
+            const delay = Math.min(1000 * Math.pow(2, Math.min(reconnectAttempts - 1, 4)), MAX_RECONNECT_DELAY);
+            console.log(`[DB] Retrying in ${delay}ms (attempt ${reconnectAttempts})...`);
+            setTimeout(handleDisconnect, delay);
         } else {
-            console.log('Connected to the database');
+            console.log('[DB] ✓ Connected to the database');
+            reconnectAttempts = 0; // Reset on successful connection
         }
     });
 
-    // If the connection is lost, try to reconnect
+    // If the connection is lost after being established, try to reconnect
     db.on('error', (err) => {
-        console.error('Database error:', err);
-        // Recommended: only reconnect on connection loss or fatal errors
-        if (err && (err.code === 'PROTOCOL_CONNECTION_LOST' || err.fatal)) {
-            console.log('Reconnecting to database...');
-            handleDisconnect();
+        console.error('[DB] Connection error event:', err.code || err.message);
+        if (err.code === 'PROTOCOL_CONNECTION_LOST' || err.code === 'ECONNREFUSED' || err.fatal) {
+            console.log('[DB] Detected fatal error, attempting reconnect...');
+            reconnectAttempts++;
+            const delay = Math.min(1000 * Math.pow(2, Math.min(reconnectAttempts - 1, 4)), MAX_RECONNECT_DELAY);
+            setTimeout(handleDisconnect, delay);
         } else {
-            // Bubble up other errors so they can be handled elsewhere or crash the app
+            console.error('[DB] Non-fatal error:', err);
             throw err;
         }
     });
@@ -1213,7 +1220,19 @@ app.get("/", (req, res) => {
 
 // Healthcheck route (useful for Render and readiness checks)
 app.get('/health', (req, res) => {
-    res.json({ status: 'ok' });
+    // Check if DB connection exists and is active
+    if (!db) {
+        return res.status(503).json({ status: 'unavailable', reason: 'DB connection not initialized' });
+    }
+    
+    // Verify actual DB connectivity with a simple query
+    db.query('SELECT 1', (err) => {
+        if (err) {
+            console.error('[HEALTH] DB check failed:', err.code);
+            return res.status(503).json({ status: 'unavailable', reason: 'Database unreachable' });
+        }
+        res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+    });
 });
 
 // Start the server (use PORT from environment when available)
