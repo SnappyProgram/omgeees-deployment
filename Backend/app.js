@@ -239,51 +239,87 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
                 return res.status(500).json({ error: "Failed to add items" });
             }
 
-            // ✅ Stock will only be deducted when order is completed
-            console.log('ℹ️ Stock will be deducted when order status changes to "completed"');
-
-            // Log activity
-            const activitySql = `
-                INSERT INTO activity (activity, user, type, timestamp, details) 
-                VALUES (?, ?, ?, NOW(), ?)
-            `;
-
-            db.query(activitySql, [
-                'Created Order',
-                customerEmail || customerName,
-                'order',
-                `Order: ${orderNumber}, Total: ₱${order.total}, Status: pending`
-            ], (err) => {
-                if (err) console.error('Activity log error:', err.message);
-
-                console.log('✅ ORDER COMPLETE:', orderNumber);
+            // ✅ RESERVE STOCK for online orders (hold in database, don't deduct yet)
+            console.log('🔒 Reserving stock for online order');
+            
+            let reserveCount = 0;
+            let hasReserveError = false;
+            const reserveUpdates = [];
+            
+            items.forEach(item => {
+                const reserveSql = `
+                    UPDATE product 
+                    SET product_reserved = product_reserved + ?
+                    WHERE product_id = ?
+                `;
                 
-                return res.json({ 
-                    success: true,
-                    orderId: orderNumber,
-                    orderNumber: orderNumber,
-                    orderType: order.type || 'online',
-                    customer: {
-                        name: customerName,
-                        username: customerName,
-                        email: customerEmail,
-                        phone: customerPhone,
-                        address: customerAddress
-                    },
-                    items: items,
-                    total: order.total,
-                    status: order.status || 'pending',
-                    timestamp: new Date().toISOString(),
-                    date: new Date().toISOString(),
-                    payment: {
-                        method: payment.method,
-                        status: payment.method === 'cash' ? 'unpaid' : 'paid'
-                    },
-                    shipping: shipping,
-                    notes: order.notes,
-                    paymentProof: paymentProofPath
-                });
+                reserveUpdates.push(new Promise((resolve, reject) => {
+                    db.query(reserveSql, [item.quantity, item.id], (err) => {
+                        if (err) {
+                            console.error(`❌ Reserve error for product ${item.id}:`, err);
+                            reject(err);
+                        } else {
+                            console.log(`✅ Stock reserved for product ${item.id}: +${item.quantity}`);
+                            resolve();
+                        }
+                    });
+                }));
             });
+            
+            Promise.all(reserveUpdates)
+                .then(() => {
+                    console.log('✅ All stock reserved for online order');
+                    logActivity();
+                })
+                .catch((err) => {
+                    console.error('Reserve failed:', err);
+                    return res.status(500).json({ error: "Stock reservation failed", details: err.message });
+                });
+            
+            function logActivity() {
+                // Log activity
+                const activitySql = `
+                    INSERT INTO activity (activity, user, type, timestamp, details) 
+                    VALUES (?, ?, ?, NOW(), ?)
+                `;
+
+                db.query(activitySql, [
+                    'Created Online Order',
+                    customerEmail || customerName,
+                    'order',
+                    `Order: ${orderNumber}, Total: ₱${order.total}, Status: pending (Stock Reserved)`
+                ], (err) => {
+                    if (err) console.error('Activity log error:', err.message);
+
+                    console.log('✅ ORDER COMPLETE:', orderNumber);
+                    
+                    return res.json({ 
+                        success: true,
+                        orderId: orderNumber,
+                        orderNumber: orderNumber,
+                        orderType: order.type || 'online',
+                        customer: {
+                            name: customerName,
+                            username: customerName,
+                            email: customerEmail,
+                            phone: customerPhone,
+                            address: customerAddress
+                        },
+                        items: items,
+                        total: order.total,
+                        status: order.status || 'pending',
+                        timestamp: new Date().toISOString(),
+                        date: new Date().toISOString(),
+                        payment: {
+                            method: payment.method,
+                            status: payment.method === 'cash' ? 'unpaid' : 'paid'
+                        },
+                        shipping: shipping,
+                        notes: order.notes,
+                        paymentProof: paymentProofPath
+                    });
+                });
+            }
         });
     });
 });
@@ -704,10 +740,10 @@ app.put('/order/:orderId/status', (req, res) => {
     console.log('   Order ID:', orderId);
     console.log('   New Status:', status);
 
-    // Get order details including items and current status
+    // Get order details including items, current status, and order type
     const checkSql = `
         SELECT 
-            o.order_id, o.order_number, o.status as current_status,
+            o.order_id, o.order_number, o.status as current_status, o.order_type,
             oi.product_id, oi.quantity
         FROM orders o
         LEFT JOIN order_items oi ON o.order_id = oi.order_id
@@ -726,14 +762,15 @@ app.put('/order/:orderId/status', (req, res) => {
         }
 
         const orderData = checkResult[0];
+        const orderType = orderData.order_type;
         console.log('✅ Order found:', orderData);
         console.log('   Current status:', orderData.current_status);
+        console.log('   Order type:', orderType);
 
-        // If changing to 'completed' and not already completed, deduct stock
-        if (status === 'completed' && orderData.current_status !== 'completed') {
-            console.log('📦 Deducting stock as order is being completed');
+        // Handle CANCELLED orders - release reserved stock for online orders
+        if (status === 'cancelled' && orderData.current_status !== 'cancelled') {
+            console.log('❌ Cancelling order - releasing reserved stock');
             
-            // Update order status first
             const updateSql = `
                 UPDATE orders 
                 SET status = ?
@@ -746,14 +783,99 @@ app.put('/order/:orderId/status', (req, res) => {
                     return res.status(500).json({ error: "Failed to update order status", details: err.message });
                 }
 
-                console.log('✅ Update result:', result);
-                console.log('   Affected rows:', result.affectedRows);
-
-                // Now deduct stock for each item
-                let updateCount = 0;
-                let hasError = false;
+                // Release reserved stock for ONLINE orders
+                if (orderType === 'online') {
+                    const itemsSql = `
+                        SELECT product_id, quantity
+                        FROM order_items
+                        WHERE order_id = ?
+                    `;
+                    
+                    db.query(itemsSql, [orderData.order_id], (err, items) => {
+                        if (err) {
+                            console.error('❌ Failed to fetch order items:', err);
+                            return res.status(500).json({ error: "Failed to fetch order items", details: err.message });
+                        }
+                        
+                        if (items.length === 0) {
+                            completeStatusUpdate();
+                            return;
+                        }
+                        
+                        const releaseUpdates = [];
+                        
+                        items.forEach(item => {
+                            const releaseSql = `
+                                UPDATE product 
+                                SET product_reserved = product_reserved - ?
+                                WHERE product_id = ?
+                            `;
+                            
+                            releaseUpdates.push(new Promise((resolve, reject) => {
+                                db.query(releaseSql, [item.quantity, item.product_id], (err) => {
+                                    if (err) {
+                                        console.error(`❌ Release error for product ${item.product_id}:`, err);
+                                        reject(err);
+                                    } else {
+                                        console.log(`✅ Stock released for product ${item.product_id}: -${item.quantity}`);
+                                        resolve();
+                                    }
+                                });
+                            }));
+                        });
+                        
+                        Promise.all(releaseUpdates)
+                            .then(() => completeStatusUpdate())
+                            .catch((err) => {
+                                console.error('Release failed:', err);
+                                return res.status(500).json({ error: "Stock release failed", details: err.message });
+                            });
+                    });
+                } else {
+                    completeStatusUpdate();
+                }
                 
-                // Get all items for this order
+                function completeStatusUpdate() {
+                    const activitySql = `
+                        INSERT INTO activity (activity, user, type, timestamp, details)
+                        VALUES (?, ?, ?, NOW(), ?)
+                    `;
+
+                    db.query(activitySql, [
+                        'Cancelled Order',
+                        'admin',
+                        'order',
+                        `Order: ${orderId}, Status changed to: ${status} (Reserved stock released)`
+                    ], (err) => {
+                        if (err) console.error('⚠️ Activity log error:', err);
+
+                        res.json({ 
+                            success: true, 
+                            status: status,
+                            affectedRows: result.affectedRows,
+                            orderId: orderId,
+                            message: `Order cancelled and reserved stock released`
+                        });
+                    });
+                }
+            });
+        }
+        // Handle COMPLETED orders - deduct stock permanently
+        else if (status === 'completed' && orderData.current_status !== 'completed') {
+            console.log('✅ Completing order - deducting stock permanently');
+            
+            const updateSql = `
+                UPDATE orders 
+                SET status = ?
+                WHERE order_id = ? OR order_number = ?
+            `;
+
+            db.query(updateSql, [status, orderId, orderId], (err, result) => {
+                if (err) {
+                    console.error('❌ Update status error:', err);
+                    return res.status(500).json({ error: "Failed to update order status", details: err.message });
+                }
+
                 const itemsSql = `
                     SELECT product_id, quantity
                     FROM order_items
@@ -762,7 +884,6 @@ app.put('/order/:orderId/status', (req, res) => {
                 
                 db.query(itemsSql, [orderData.order_id], (err, items) => {
                     if (err) {
-                        hasError = true;
                         console.error('❌ Failed to fetch order items:', err);
                         return res.status(500).json({ error: "Failed to fetch order items", details: err.message });
                     }
@@ -772,46 +893,67 @@ app.put('/order/:orderId/status', (req, res) => {
                         return;
                     }
                     
+                    const deductUpdates = [];
+                    
                     items.forEach(item => {
-                        const updateStockSql = `
-                            UPDATE product 
-                            SET 
-                                product_totalstock = product_totalstock - ?,
-                                product_totalsold = product_totalsold + ?
-                            WHERE product_id = ?
-                        `;
+                        let deductSql;
+                        let params;
                         
-                        db.query(updateStockSql, [item.quantity, item.quantity, item.product_id], (err) => {
-                            if (hasError) return;
-                            
-                            if (err) {
-                                hasError = true;
-                                console.error('❌ Stock update error:', err);
-                                return res.status(500).json({ error: "Stock update failed", details: err.message });
-                            }
-                            
-                            updateCount++;
-                            console.log(`✅ Stock deducted for product ${item.product_id}: -${item.quantity}`);
-                            
-                            if (updateCount === items.length && !hasError) {
-                                completeStatusUpdate();
-                            }
-                        });
+                        if (orderType === 'online') {
+                            // For online orders: release reserved stock AND deduct from total
+                            deductSql = `
+                                UPDATE product 
+                                SET 
+                                    product_reserved = product_reserved - ?,
+                                    product_totalstock = product_totalstock - ?,
+                                    product_totalsold = product_totalsold + ?
+                                WHERE product_id = ?
+                            `;
+                            params = [item.quantity, item.quantity, item.quantity, item.product_id];
+                        } else {
+                            // For in-store orders: just deduct from total (already counted)
+                            deductSql = `
+                                UPDATE product 
+                                SET 
+                                    product_totalstock = product_totalstock - ?,
+                                    product_totalsold = product_totalsold + ?
+                                WHERE product_id = ?
+                            `;
+                            params = [item.quantity, item.quantity, item.product_id];
+                        }
+                        
+                        deductUpdates.push(new Promise((resolve, reject) => {
+                            db.query(deductSql, params, (err) => {
+                                if (err) {
+                                    console.error(`❌ Deduct error for product ${item.product_id}:`, err);
+                                    reject(err);
+                                } else {
+                                    console.log(`✅ Stock deducted for product ${item.product_id}: -${item.quantity}`);
+                                    resolve();
+                                }
+                            });
+                        }));
                     });
+                    
+                    Promise.all(deductUpdates)
+                        .then(() => completeStatusUpdate())
+                        .catch((err) => {
+                            console.error('Deduct failed:', err);
+                            return res.status(500).json({ error: "Stock deduction failed", details: err.message });
+                        });
                 });
                 
                 function completeStatusUpdate() {
-                    // Log activity
                     const activitySql = `
                         INSERT INTO activity (activity, user, type, timestamp, details)
                         VALUES (?, ?, ?, NOW(), ?)
                     `;
 
                     db.query(activitySql, [
-                        'Updated Order Status',
+                        'Completed Order',
                         'admin',
                         'order',
-                        `Order: ${orderId}, Status changed to: ${status} (Stock deducted)`
+                        `Order: ${orderId}, Status changed to: ${status} (Stock deducted permanently)`
                     ], (err) => {
                         if (err) console.error('⚠️ Activity log error:', err);
 
@@ -820,13 +962,14 @@ app.put('/order/:orderId/status', (req, res) => {
                             status: status,
                             affectedRows: result.affectedRows,
                             orderId: orderId,
-                            message: `Order status updated to ${status} and stock deducted`
+                            message: `Order completed and stock deducted permanently`
                         });
                     });
                 }
             });
-        } else {
-            // Just update status without stock deduction
+        }
+        // Handle other status changes
+        else {
             const updateSql = `
                 UPDATE orders 
                 SET status = ?
@@ -839,38 +982,25 @@ app.put('/order/:orderId/status', (req, res) => {
                     return res.status(500).json({ error: "Failed to update order status", details: err.message });
                 }
 
-                console.log('✅ Update result:', result);
-                console.log('   Affected rows:', result.affectedRows);
+                const activitySql = `
+                    INSERT INTO activity (activity, user, type, timestamp, details)
+                    VALUES (?, ?, ?, NOW(), ?)
+                `;
 
-                // Verify the update by fetching the order again
-                db.query(checkSql, [orderId, orderId], (err, verifyResult) => {
-                    if (err) {
-                        console.error('⚠️ Verify error:', err);
-                    } else {
-                        console.log('✅ Verified new status:', verifyResult[0]?.current_status);
-                    }
+                db.query(activitySql, [
+                    'Updated Order Status',
+                    'admin',
+                    'order',
+                    `Order: ${orderId}, Status changed to: ${status}`
+                ], (err) => {
+                    if (err) console.error('⚠️ Activity log error:', err);
 
-                    // Log activity
-                    const activitySql = `
-                        INSERT INTO activity (activity, user, type, timestamp, details)
-                        VALUES (?, ?, ?, NOW(), ?)
-                    `;
-
-                    db.query(activitySql, [
-                        'Updated Order Status',
-                        'admin',
-                        'order',
-                        `Order: ${orderId}, Status changed to: ${status}`
-                    ], (err) => {
-                        if (err) console.error('⚠️ Activity log error:', err);
-
-                        res.json({ 
-                            success: true, 
-                            status: status,
-                            affectedRows: result.affectedRows,
-                            orderId: orderId,
-                            message: `Order status updated to ${status}`
-                        });
+                    res.json({ 
+                        success: true, 
+                        status: status,
+                        affectedRows: result.affectedRows,
+                        orderId: orderId,
+                        message: `Order status updated to ${status}`
                     });
                 });
             });
@@ -1277,6 +1407,51 @@ app.get('/health', (req, res) => {
             return res.status(503).json({ status: 'unavailable', reason: 'Database unreachable' });
         }
         res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+    });
+});
+
+// Setup endpoint to initialize reserved inventory system
+app.get('/setup/initialize-reserved-column', (req, res) => {
+    console.log('🔧 Initializing reserved inventory system...');
+    
+    // Check if product_reserved column exists
+    const checkColumnSql = `
+        SELECT COLUMN_NAME 
+        FROM INFORMATION_SCHEMA.COLUMNS 
+        WHERE TABLE_NAME = 'product' AND COLUMN_NAME = 'product_reserved'
+    `;
+    
+    db.query(checkColumnSql, (err, result) => {
+        if (err) {
+            console.error('❌ Error checking column:', err);
+            return res.status(500).json({ error: "Database error", details: err.message });
+        }
+        
+        if (result.length === 0) {
+            // Column doesn't exist, add it
+            const addColumnSql = `
+                ALTER TABLE product 
+                ADD COLUMN product_reserved INT DEFAULT 0 AFTER product_totalstock
+            `;
+            
+            db.query(addColumnSql, (err) => {
+                if (err) {
+                    console.error('❌ Error adding column:', err);
+                    return res.status(500).json({ error: "Failed to add column", details: err.message });
+                }
+                console.log('✅ Added product_reserved column to product table');
+                return res.json({ 
+                    success: true, 
+                    message: 'product_reserved column added successfully'
+                });
+            });
+        } else {
+            console.log('✅ product_reserved column already exists');
+            return res.json({ 
+                success: true, 
+                message: 'product_reserved column already exists'
+            });
+        }
     });
 });
 
