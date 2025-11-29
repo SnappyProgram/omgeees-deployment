@@ -78,26 +78,34 @@ const storage = multer.diskStorage({
 const upload = multer({ storage: storage });
 // Email from nodemailer configuration (2-step verification acquired)
 const transporter = nodemailer.createTransport({
-  service: 'gmail',
+  host: 'smtp.gmail.com',
+  port: 587,
+  secure: false,
+  requireTLS: true,
   auth: {
     user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
     pass: process.env.EMAIL_PASSWORD || 'qnrunlulhvoifbpl'
   },
-  connectionTimeout: 5000,
-  socketTimeout: 5000,
+  connectionTimeout: 10000,
+  socketTimeout: 10000,
   greetingTimeout: 5000,
   tls: {
-    rejectUnauthorized: false
-  }
+    rejectUnauthorized: false,
+    minVersion: 'TLSv1.2'
+  },
+  pool: false,
+  maxConnections: 1,
+  rateDelta: 20000,
+  rateLimit: 5
 });
 
 // Verify email transporter on startup (non-blocking)
 transporter.verify((error, success) => {
   if (error) {
     console.warn('⚠️ Email transporter warning:', error.message);
-    console.log('📧 Email service may be unavailable - app will continue');
+    console.log('📧 Make sure EMAIL_USER and EMAIL_PASSWORD are set in environment');
   } else {
-    console.log('✅ Email transporter ready');
+    console.log('✅ Email transporter ready - Gmail connected');
   }
 });
 
