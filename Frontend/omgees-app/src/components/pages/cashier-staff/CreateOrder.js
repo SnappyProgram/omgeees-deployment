@@ -1,5 +1,6 @@
 import React, { useState, useMemo} from 'react';
 import axios from 'axios';
+import { API_HOST } from '../../../config';
 import useInventory from '../../../components/hooks/useInventory';
 
 function CreateOrder({ user, onOrderComplete }) {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { API_HOST } from './config';
 import omgeesLogo from './components/images/omgeesLogo.png';
 
 function UserRegister() {
