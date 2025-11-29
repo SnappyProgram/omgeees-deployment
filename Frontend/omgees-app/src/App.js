@@ -28,7 +28,7 @@ import CreateOrder from './components/pages/cashier-staff/CreateOrder';
 import ManageOrder from './components/pages/cashier-staff/ManageOrder';
 import OrderDelivery from './components/pages/cashier-staff/OrderDelivery';
 import ManageInventory from './components/pages/inventory-staff/ManageInventory';
-import DeliverInventory from './components/pages/inventory-staff/DeliverInventory'; 
+import DeliveryInventory from './components/pages/inventory-staff/DeliveryInventory'; 
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 
 function AppContent() {
@@ -360,7 +360,7 @@ const logActivity = (activity) => {
               <Route 
                 path="/inventory/delivery" 
                 element={
-                  <DeliverInventory 
+                  <DeliveryInventory 
                     user={currentUser}
                     onInventoryUpdate={handleInventoryUpdate}
                     initialInventory={currentInventory}
