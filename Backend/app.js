@@ -84,13 +84,16 @@ const transporter = nodemailer.createTransport({
     pass: 'lmzh ncjl chvn iulw'
   },
   pool: true,
-  maxConnections: 5,
-  maxMessages: 100,
-  rateDelta: 1000,
-  rateLimit: 14,
+  maxConnections: 3,
+  maxMessages: 50,
+  rateDelta: 2000,
+  rateLimit: 10,
   secure: true,
+  connectionTimeout: 30000,
+  socketTimeout: 30000,
   tls: {
-    rejectUnauthorized: false
+    rejectUnauthorized: false,
+    minVersion: 'TLSv1.2'
   }
 });
 const verificationCodes = new Map();
@@ -217,13 +220,27 @@ app.post('/send-verification-code', async (req, res) => {
     };
     
     // Send email in background without blocking response
-    transporter.sendMail(mailOptions, (err, info) => {
-        if (err) {
-            console.error('❌ Email send error:', err.message);
-        } else {
-            console.log(`✅ Verification code sent to: ${email}`);
-        }
-    });
+    // Add retry logic for timeouts
+    const sendEmailWithRetry = (attempt = 1) => {
+        transporter.sendMail(mailOptions, (err, info) => {
+            if (err) {
+                if (err.code === 'ETIMEDOUT' || err.code === 'ECONNREFUSED') {
+                    if (attempt < 3) {
+                        console.log(`⏳ Email timeout, retrying (attempt ${attempt + 1}/3)...`);
+                        setTimeout(() => sendEmailWithRetry(attempt + 1), 2000);
+                    } else {
+                        console.error('❌ Email send failed after 3 attempts:', err.message);
+                    }
+                } else {
+                    console.error('❌ Email send error:', err.message);
+                }
+            } else {
+                console.log(`✅ Verification code sent to: ${email}`);
+            }
+        });
+    };
+    
+    sendEmailWithRetry();
     
     // Return success immediately
     res.json({ 
