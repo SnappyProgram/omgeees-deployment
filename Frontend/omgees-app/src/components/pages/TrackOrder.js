@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../Authentication';
-import { API_HOST } from '../../config';
 import axios from 'axios';
 
 function TrackOrder() { 
@@ -9,6 +8,7 @@ function TrackOrder() {
     const [userOrders, setUserOrders] = useState([]);
     const [selectedOrder, setSelectedOrder] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [markingAsReceived, setMarkingAsReceived] = useState(false);
 
     // Wrap fetchUserOrders in useCallback to prevent unnecessary re-renders
     const fetchUserOrders = useCallback(async () => {
@@ -31,18 +31,36 @@ function TrackOrder() {
             console.log('📊 Orders received:', response.data.length);
             console.log('📋 Raw orders data:', response.data);
             
-            // Map the orders and ensure status is properly set
-            const normalizedOrders = response.data.map(order => {
-                const normalizedOrder = {
-                    ...order,
-                    status: order.status || 'pending', // Ensure status exists
-                    orderId: order.orderId || order.order_number || order.order_id,
-                    timestamp: order.timestamp || order.date || order.created_at
-                };
-                
-                console.log(`Order ${normalizedOrder.orderId} status:`, normalizedOrder.status);
-                return normalizedOrder;
-            });
+            // Map the orders and fetch delivery info if in-transit
+            const normalizedOrders = await Promise.all(
+                response.data.map(async (order) => {
+                    const normalizedOrder = {
+                        ...order,
+                        status: order.status || 'pending',
+                        orderId: order.orderId || order.order_number || order.order_id,
+                        timestamp: order.timestamp || order.date || order.created_at
+                    };
+                    
+                    console.log(`Order ${normalizedOrder.orderId} status:`, normalizedOrder.status);
+                    
+                    // Fetch delivery info if order is in-transit
+                    if (normalizedOrder.status === 'in-transit') {
+                        try {
+                            const deliveryRes = await axios.get(
+                                `${API_HOST}/delivery-info/${normalizedOrder.order_id}`
+                            );
+                            if (deliveryRes.data.success) {
+                                normalizedOrder.deliveryInfo = deliveryRes.data.deliveryInfo;
+                                console.log('✅ Delivery info found:', deliveryRes.data.deliveryInfo);
+                            }
+                        } catch (err) {
+                            console.log('⚠️ Could not fetch delivery info:', err.message);
+                        }
+                    }
+                    
+                    return normalizedOrder;
+                })
+            );
             
             console.log('📋 Normalized orders:', normalizedOrders);
             setUserOrders(normalizedOrders);
@@ -84,50 +102,121 @@ function TrackOrder() {
     };
 
     const getStatusColor = (status) => {
-    if (!status) return 'secondary';
-    const statusLower = status.toLowerCase();
-    const statusColors = {
-        'completed': 'success',
-        'pending': 'warning',
-        'ready': 'primary',
-        'cancelled': 'danger'
-    };
-    return statusColors[statusLower] || 'secondary';
+        if (!status) return 'secondary';
+        const statusLower = status.toLowerCase();
+        const statusColors = {
+            'completed': 'success',
+            'pending': 'warning',
+            'verified': 'info',
+            'in-transit': 'primary',
+            'cancelled': 'danger'
+        };
+        return statusColors[statusLower] || 'secondary';
     };
 
     const getStatusIcon = (status) => {
-    if (!status) return 'fa-info-circle';
-    const statusLower = status.toLowerCase();
-    const icons = {
-        'pending': 'fa-clock',
-        'ready': 'fa-check-circle',
-        'completed': 'fa-check-double',
-        'cancelled': 'fa-times-circle'
-    };
-    return icons[statusLower] || 'fa-info-circle';
+        if (!status) return 'fa-info-circle';
+        const statusLower = status.toLowerCase();
+        const icons = {
+            'pending': 'fa-clock',
+            'verified': 'fa-check-circle',
+            'in-transit': 'fa-truck',
+            'completed': 'fa-check-double',
+            'cancelled': 'fa-times-circle'
+        };
+        return icons[statusLower] || 'fa-info-circle';
     };
 
     const getStatusMessage = (status) => {
-    if (!status) return 'Order status is being updated.';
-    const statusLower = status.toLowerCase();
-    const messages = {
-        'pending': 'Your order has been received and is being prepared.',
-        'ready': 'Your order is ready for pickup or delivery!',
-        'completed': 'Your order has been completed. Thank you!',
-        'cancelled': 'This order has been cancelled.'
+        if (!status) return 'Order status is being updated.';
+        const statusLower = status.toLowerCase();
+        const messages = {
+            'pending': 'Your order has been received and is being prepared.',
+            'verified': 'Your order has been verified!',
+            'in-transit': 'Your order is out for delivery! Check tracking details sent to your email!.',
+            'completed': 'Your order has been delivered. Thank you!',
+            'cancelled': 'This order has been rejected.'
+        };
+        return messages[statusLower] || 'Order status is being updated.';
     };
-    return messages[statusLower] || 'Order status is being updated.';
+
+    const getStatusDisplayText = (status) => {
+    if (!status) return 'Unknown';
+    const statusLower = status.toLowerCase();
+    const displayTexts = {
+        'pending': 'Pending',
+        'verified': 'Verified',
+        'in-transit': 'Out for Delivery',  // ✅ This is what will be shown
+        'completed': 'Completed',
+        'cancelled': 'Rejected'
+    };
+    return displayTexts[statusLower] || status;
     };
 
     const getProgressWidth = (status) => {
         if (!status) return '0%';
         const statusLower = status.toLowerCase();
         switch(statusLower) {
-            case 'pending': return '33%';
-            case 'ready': return '66%';
+            case 'pending': return '25%';
+            case 'verified': return '50%';
+            case 'in-transit': return '75%';
             case 'completed': return '100%';
             case 'cancelled': return '100%';
             default: return '0%';
+        }
+    };
+
+    const handleMarkAsReceived = async (order) => {
+        const confirmReceive = window.confirm(
+            `📦 Confirm Delivery Received\n\n` +
+            `Order: ${order.orderId}\n` +
+            `Total: ${formatCurrency(order.total)}\n\n` +
+            `Have you received this order?\n\n` +
+            `This action will complete your order.`
+        );
+
+        if (!confirmReceive) return;
+
+        setMarkingAsReceived(true);
+        try {
+            console.log('📬 Marking order as received:', order.orderId);
+
+            const response = await axios.put(
+                `${API_HOST}/order/${order.order_id}/mark-received`
+            );
+
+            if (response.data.success) {
+                console.log('✅ Order marked as received');
+
+                alert(
+                    
+                    `Thank you for your purchase!\n\n`
+                );
+
+                // Update local state
+                setUserOrders(prevOrders =>
+                    prevOrders.map(o =>
+                        o.orderId === order.orderId
+                            ? { ...o, status: 'completed' }
+                            : o
+                    )
+                );
+
+                // Close modal
+                setSelectedOrder(null);
+
+                // Refresh orders
+                setTimeout(() => {
+                    fetchUserOrders();
+                }, 1000);
+            } else {
+                throw new Error(response.data.error || 'Failed to mark order as received');
+            }
+        } catch (error) {
+            console.error('❌ Error:', error);
+            alert(`❌ Failed to mark order as received\n\n${error.message}`);
+        } finally {
+            setMarkingAsReceived(false);
         }
     };
 
@@ -164,7 +253,7 @@ function TrackOrder() {
                                         <div>
                                             <h5 className="mb-1">
                                                 <span className={`badge bg-${getStatusColor(orderStatus)}`}>
-                                                    {orderStatus.toUpperCase()}
+                                                    {getStatusDisplayText(orderStatus)}
                                                 </span>
                                             </h5>
                                             <p className="mb-0 text-muted">{getStatusMessage(orderStatus)}</p>
@@ -224,24 +313,51 @@ function TrackOrder() {
                                 <div className="col-md-6">
                                     <h6><i className="fas fa-shipping-fast me-2"></i>Delivery Information</h6>
                                     {selectedOrder.shipping ? (
-                                        <table className="table table-sm table-borderless">
-                                            <tbody>
-                                                <tr>
-                                                    <td><strong>Method:</strong></td>
-                                                    <td>{selectedOrder.shipping.name || 'Customer Arranged Delivery'}</td>
-                                                </tr>
-                                                <tr>
-                                                    <td><strong>Delivery Address:</strong></td>
-                                                    <td>{selectedOrder.customer.address}</td>
-                                                </tr>
-                                                {selectedOrder.shipping.estimatedDays && (
+                                        <>
+                                            <table className="table table-sm table-borderless">
+                                                <tbody>
                                                     <tr>
-                                                        <td><strong>Estimated Time:</strong></td>
-                                                        <td>{selectedOrder.shipping.estimatedDays}</td>
+                                                        <td><strong>Method:</strong></td>
+                                                        <td>{selectedOrder.shipping.name || 'Customer Arranged Delivery'}</td>
                                                     </tr>
-                                                )}
-                                            </tbody>
-                                        </table>
+                                                    <tr>
+                                                        <td><strong>Delivery Address:</strong></td>
+                                                        <td>{selectedOrder.customer.address}</td>
+                                                    </tr>
+                                                    {selectedOrder.shipping.estimatedDays && (
+                                                        <tr>
+                                                            <td><strong>Estimated Time:</strong></td>
+                                                            <td>{selectedOrder.shipping.estimatedDays}</td>
+                                                        </tr>
+                                                    )}
+                                                </tbody>
+                                            </table>
+
+                                            {/* Show tracking info if order is in-transit */}
+                                            {selectedOrder.status === 'in-transit' && selectedOrder.deliveryInfo && (
+                                                <div className="alert alert-info mt-3 mb-0">
+                                                    <h6 className="alert-heading">
+                                                        <i className="fas fa-truck me-2"></i>
+                                                        Your order is on its way!
+                                                    </h6>
+                                                    <p className="mb-2">
+                                                        <strong>Courier:</strong> {selectedOrder.deliveryInfo.courier_service}
+                                                    </p>
+                                                    <p className="mb-2">
+                                                        <strong>Tracking Number:</strong>
+                                                        <code className="bg-light p-2 rounded ms-2 d-inline-block">
+                                                            {selectedOrder.deliveryInfo.tracking_number}
+                                                        </code>
+                                                    </p>
+                                                    {selectedOrder.deliveryInfo.estimated_delivery && (
+                                                        <p className="mb-0">
+                                                            <strong>Estimated Delivery:</strong>{' '}
+                                                            {new Date(selectedOrder.deliveryInfo.estimated_delivery).toLocaleString()}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </>
                                     ) : (
                                         <p className="text-muted">No shipping information available</p>
                                     )}
@@ -306,6 +422,26 @@ function TrackOrder() {
                             </div>
                         </div>
                         <div className="modal-footer">
+                            {/* Mark as Received Button for In-Transit Orders */}
+                            {selectedOrder.status === 'in-transit' && (
+                                <button
+                                    className="btn btn-success"
+                                    onClick={() => handleMarkAsReceived(selectedOrder)}
+                                    disabled={markingAsReceived}
+                                >
+                                    {markingAsReceived ? (
+                                        <>
+                                            <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                                            Processing...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <i className="fas fa-check-circle me-2"></i>
+                                            Mark as Received
+                                        </>
+                                    )}
+                                </button>
+                            )}
                             <button 
                                 type="button" 
                                 className="btn btn-secondary" 
@@ -370,7 +506,7 @@ function TrackOrder() {
                                                             <div className="d-flex justify-content-between align-items-center">
                                                                 <small>
                                                                     <i className={`fas ${getStatusIcon(orderStatus)} me-2`}></i>
-                                                                    {orderStatus.toUpperCase()}
+                                                                    {getStatusDisplayText(orderStatus)}
                                                                 </small>
                                                                 <small>
                                                                     <i className="fas fa-calendar me-1"></i>
