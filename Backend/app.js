@@ -85,27 +85,26 @@ const transporter = nodemailer.createTransport({
   requireTLS: true,
   auth: {
     user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
-    pass: process.env.EMAIL_PASSWORD || 'lmzhncjlchvniulw'
+    pass: process.env.EMAIL_PASSWORD || 'lmzh ncjl chvn iulw'
   },
-  connectionUrl: process.env.EMAIL_URL,
   pool: false,
   maxConnections: 1,
-  connectionTimeout: 60000,
-  socketTimeout: 60000,
-  greetingTimeout: 30000,
+  connectionTimeout: 15000,
+  socketTimeout: 15000,
+  greetingTimeout: 10000,
   tls: {
     rejectUnauthorized: false
   }
 });
 
-// Verify transporter connection on startup
+// Verify transporter connection on startup (non-blocking)
 transporter.verify((error, success) => {
   if (error) {
-    console.error('❌ Email transporter error:', error);
+    console.warn('⚠️ Email transporter warning:', error.message);
+    console.log('📧 Email sending may be unavailable - app will continue without emails');
   } else {
     console.log('✅ Email transporter is ready');
   }
-});
 });
 
 const verificationCodes = new Map();

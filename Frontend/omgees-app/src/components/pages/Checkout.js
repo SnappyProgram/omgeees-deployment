@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Gcash from '../images/GcashQR.jpg';
-import { API_HOST } from '../../config';
+/* eslint-disable no-unused-vars */
 
-// Checkout component for online orders
 function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
     const navigate = useNavigate();
     const [currentStep, setCurrentStep] = useState(1);
@@ -30,21 +29,22 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
   const [shippingInfo, setShippingInfo] = useState({
     method: 'customer_delivery',
     fee: 0,
-    estimatedDays: 'Customer arranged',
-    name: 'Customer Arranged Delivery'
+    estimatedDays: 'Arranged by customer',
+    name: 'Arranged Delivery'
   });
   const [paymentInfo, setPaymentInfo] = useState({
-    method: 'cash',
+    method: 'gcash',
     bankName: '',
-    accountName: ''
+    accountName: '',
+    referenceNumber: ''
   });
   const [orderNotes, setOrderNotes] = useState('');
   const [paymentProof, setPaymentProof] = useState(null);
   const [paymentProofPreview, setPaymentProofPreview] = useState(null);
   const [stockWarnings, setStockWarnings] = useState([]);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   
   // Resolve image path saved by multer / stored in DB
+  const API_HOST = `${API_HOST}`;
   const getImageSrc = (img) => {
     if (!img) return 'https://via.placeholder.com/150';
     if (typeof img === 'string' && img.startsWith('http')) return img;
@@ -83,13 +83,19 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
   const validateStock = useCallback(() => {
       const warnings = [];
       normalizedCartItems.forEach(item => {
+          // Use available_stock (total - reserved) instead of just total stock
           const availableStock = item.selectedVariant 
-              ? (item.selectedVariant.count || item.selectedVariant.product_totalstock || 0)
-              : (item.count || item.product_totalstock || 0);
+              ? (item.selectedVariant.available_stock || item.selectedVariant.count || 0)
+              : (item.available_stock || item.count || 0);
+          
+          const totalStock = item.product_totalstock || item.stock || 0;
+          const reservedStock = item.product_reservedstock || 0;
           
           console.log(`Stock check for ${item.name}:`, {
               quantity: item.quantity,
               availableStock,
+              totalStock,
+              reservedStock,
               variant: item.selectedVariant?.name
           });
           
@@ -98,6 +104,7 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
                   itemName: item.displayName || item.name,
                   requested: item.quantity,
                   available: availableStock,
+                  reserved: reservedStock,
                   itemId: item.id,
                   variantId: item.selectedVariant?.id
               });
@@ -116,53 +123,68 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
     }
   }, [normalizedCartItems, validateStock]);
 
-  // Auto-fix stock quantities for items that exceed available stock
-  const fixStockQuantities = () => {
-    if (stockWarnings.length > 0 && onUpdateCart) {
-      const fixedItems = activeCartItems.map(item => {
-        const warning = stockWarnings.find(w => 
-          w.itemId === item.id && 
-          (w.variantId ? w.variantId === item.selectedVariant?.id : !item.selectedVariant)
-        );
-        
-        if (warning && warning.available > 0) {
-          return { ...item, quantity: warning.available };
-        } else if (warning && warning.available === 0) {
-          return null;
-        }
-        return item;
-      }).filter(Boolean);
-      
-      onUpdateCart(fixedItems);
-      alert('Cart quantities have been adjusted to available stock levels.');
+  const validateStockFromBackend = async () => {
+  try {
+    console.log('🔍 Checking real-time stock availability...');
+    
+    const response = await fetch(`${API_HOST}/inventory`);
+    if (!response.ok) {
+      throw new Error('Failed to fetch inventory');
     }
-  };
-
-    if (cartItems.length === 0) {
-    return (
-      <div className="container-fluid bg-light min-vh-100">
-        <div className="container py-5">
-          <div className="row">
-            <div className="col-12 text-center">
-              <div className="card border-0 shadow-sm">
-                <div className="card-body py-5">
-                  <i className="fas fa-shopping-cart display-1 text-muted mb-4"></i>
-                  <h2>Your cart is empty</h2>
-                  <p className="text-muted">Add some items to your cart before checking out.</p>
-                  <button 
-                    className="btn btn-primary btn-lg" 
-                    onClick={() => navigate('/products/ingredients')}
-                  >
-                    Continue Shopping
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+    
+    const inventory = await response.json();
+    const warnings = [];
+    
+    activeCartItems.forEach(item => {
+      const product = inventory.find(p => p.product_id === item.id);
+      
+      if (!product) {
+        warnings.push({
+          itemName: item.displayName || item.name,
+          requested: item.quantity,
+          available: 0,
+          message: 'Product no longer available'
+        });
+        return;
+      }
+      
+      // Calculate available stock (total - reserved)
+      const availableStock = product.available_stock || 
+                            (product.product_totalstock - (product.product_reservedstock || 0));
+      
+      console.log(`Stock check for ${product.product_name}:`, {
+        total: product.product_totalstock,
+        reserved: product.product_reservedstock,
+        available: availableStock,
+        requested: item.quantity
+      });
+      
+      if (item.quantity > availableStock) {
+        warnings.push({
+          itemName: item.displayName || item.name,
+          requested: item.quantity,
+          available: availableStock,
+          reserved: product.product_reservedstock || 0
+        });
+      }
+    });
+    
+    if (warnings.length > 0) {
+      console.log('❌ Stock validation failed:', warnings);
+      setStockWarnings(warnings);
+      return false;
+    }
+    
+    console.log('✅ All items have sufficient stock');
+    setStockWarnings([]);
+    return true;
+    
+  } catch (error) {
+    console.error('❌ Stock validation error:', error);
+    alert('⚠️ Unable to verify stock availability.\n\nPlease try again or contact support.');
+    return false;
   }
+};
 
   const getSubtotal = () => {
     return activeCartItems.reduce((total, item) => total + (item.price * item.quantity), 0);
@@ -189,33 +211,9 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
     }
   };
 
-  const updateQuantity = (productId, variantId, change) => {
-    if (onUpdateCart) {
-      const updatedItems = activeCartItems.map(item => {
-        if (item.id === productId && 
-            (variantId ? item.selectedVariant?.id === variantId : !item.selectedVariant)) {
-          const newQuantity = item.quantity + change;
-          return newQuantity > 0 ? { ...item, quantity: newQuantity } : null;
-        }
-        return item;
-      }).filter(Boolean);
-      onUpdateCart(updatedItems);
-    }
-  };
-
-  const removeFromCart = (productId, variantId) => {
-    if (onUpdateCart) {
-      const updatedItems = activeCartItems.filter(item => 
-        !(item.id === productId && 
-          (variantId ? item.selectedVariant?.id === variantId : !item.selectedVariant))
-      );
-      onUpdateCart(updatedItems);
-    }
-  };
-
   const handleShippingMethodChange = (method) => {
     const shippingOptions = {
-      customer_delivery: { fee: 0, estimatedDays: 'Customer arranged', name: 'Customer Arranged Delivery' },
+      customer_delivery: { fee: 0, estimatedDays: 'Arranged by customer', name: 'Arranged Delivery' },
       pickup: { fee: 0, estimatedDays: 'Ready in 1-2 days', name: 'Store Pickup' }
     };
     setShippingInfo({
@@ -244,46 +242,54 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
   const validateStep = (step) => {
     switch (step) {
       case 1:
-        return activeCartItems.length > 0 && stockWarnings.length === 0;
-      case 2:
         const hasUsername = customerInfo.username && customerInfo.username.trim().length > 0;
         const hasEmail = customerInfo.email && customerInfo.email.trim().length > 0;
         const hasAddress = customerInfo.address && customerInfo.address.trim().length > 0;
         
-        console.log('Step 2 validation:', {
-          username: customerInfo.username,
-          hasUsername,
-          email: customerInfo.email,
-          hasEmail,
-          address: customerInfo.address,
-          hasAddress,
-          isValid: hasUsername && hasEmail && hasAddress
-        });
-        
         return hasUsername && hasEmail && hasAddress;
-      case 3:
+      case 2:
         return shippingInfo.method;
-      case 4:
-        if (paymentInfo.method === 'cash') return true;
+      case 3:
         if (paymentInfo.method === 'gcash') {
           return paymentProof !== null;
         }
-        if (paymentInfo.method === 'bank') {
-          return paymentInfo.bankName && paymentInfo.accountName && paymentProof !== null;
-        }
         return true;
-      default:
+    default:
         return true;
-    }
+      }
   };
 
-  const nextStep = () => {
-    if (currentStep === 1 && stockWarnings.length > 0) {
-      alert('Please resolve stock availability issues before proceeding.');
+  const nextStep = async () => {
+    if (!validateStep(currentStep)) {
       return;
     }
     
-    if (validateStep(currentStep) && currentStep < 4) {
+    // CRITICAL: Validate real-time stock BEFORE going to payment step
+    if (currentStep === 2) {
+      console.log('🛡️ Validating stock before payment step...');
+      
+      const isStockValid = await validateStockFromBackend();
+      
+      if (!isStockValid) {
+        const warningMessage = stockWarnings.map(w => 
+          `• ${w.itemName}: Requested ${w.requested}, Available ${w.available}`
+        ).join('\n');
+        
+        alert(
+          '⚠️ Stock Unavailable\n\n' +
+          'These items are no longer available:\n\n' +
+          warningMessage + '\n\n' +
+          'Please go back and adjust your cart.'
+        );
+        
+        setCurrentStep(1); // Force user back to step 1 to review
+        return;
+      }
+      
+      console.log('✅ Stock validated, proceeding to payment...');
+    }
+    
+    if (currentStep < 3) {
       setCurrentStep(currentStep + 1);
     }
   };
@@ -294,140 +300,136 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
     }
   };
 
-  const handleSubmit = () => {
-    console.log('=== ORDER SUBMISSION ===');
-    
-    // Prevent double submission
-    if (isSubmitting) {
-      console.log('⏸️ Already submitting, ignoring duplicate click');
-      return;
-    }
-    
-    if (!validateStock()) {
-      alert('⚠️ Some items exceed available stock.\nPlease adjust quantities.');
-      setCurrentStep(1);
-      return;
-    }
+const handleSubmit = async () => {
+  console.log('=== FINAL ORDER SUBMISSION ===');
+  
+  // Final stock validation before submission
+  const isStockValid = await validateStockFromBackend();
+  if (!isStockValid) {
+    alert('⚠️ Stock has changed.\nPlease review your cart and try again.');
+    setCurrentStep(1);
+    return;
+  }
 
-    const name = String(customerInfo.username || '').trim();
-    const email = String(customerInfo.email || '').trim();
-    const contact = String(customerInfo.contact || '').trim();
-    const address = String(customerInfo.address || '').trim();
+  const name = String(customerInfo.username || '').trim();
+  const email = String(customerInfo.email || '').trim();
+  const contact = String(customerInfo.contact || '').trim();
+  const address = String(customerInfo.address || '').trim();
 
-    if (!name || !email || !address) {
-      alert('⚠️ Please fill in:\n• Full Name\n• Email\n• Address');
-      setCurrentStep(2);
-      return;
-    }
+  if (!name || !email || !address) {
+    alert('⚠️ Please fill in:\n• Full Name\n• Email\n• Address');
+    setCurrentStep(1);
+    return;
+  }
 
-    if (!validateStep(4)) {
-      alert('⚠️ Please complete payment information.');
-      return;
-    }
+  if (!validateStep(3)) {
+    alert('⚠️ Please complete payment information.');
+    return;
+  }
 
-    // Set submitting flag to prevent double clicks
-    setIsSubmitting(true);
-
-    const processOrder = async () => {
-        try {
-          const formData = new FormData();
-          
-          const orderData = {
-            type: 'online',
-            customer: {
-              name: name,
-              email: email,
-              contact: contact,
-              address: address
-            },
-            items: activeCartItems.map(item => {
-              let fullProductName = item.name || item.product_name;
-              if (item.selectedVariant && item.selectedVariant.name) {
-                fullProductName = `${fullProductName} - ${item.selectedVariant.name}`;
-              }
-              
-              return {
-                id: item.id || item.product_id,
-                name: fullProductName,
-                selectedVariant: item.selectedVariant || null,
-                price: parseFloat(item.price || 0),
-                quantity: parseInt(item.quantity || 1)
-              };
-            }),
-            total: getTotalPrice(),
-            status: 'pending',
-            shipping: {
-              method: shippingInfo.method,
-              fee: shippingInfo.fee,
-              estimatedDays: shippingInfo.estimatedDays,
-              name: shippingInfo.name
-            },
-            payment: {
-              method: paymentInfo.method,
-              referenceNumber: paymentInfo.referenceNumber || '' 
-            },
-            notes: orderNotes || '',
-            userId: user?.user_id || user?.id || null
-          };
-
-          console.log('📦 Order data:', orderData);
-          console.log('👤 User object:', user);
-          console.log('👤 User ID being sent:', orderData.userId);
-          
-          formData.append('orderData', JSON.stringify(orderData));
-          
-          if (paymentProof) {
-            formData.append('paymentProof', paymentProof);
-          }
-
-          console.log('🚀 Sending to backend...');
-          const response = await fetch(`${API_HOST}/online-order`, {
-            method: 'POST',
-            body: formData
-          });
-          
-          const responseText = await response.text();
-          console.log('📡 Response:', responseText);
-          
-          let result;
-          try {
-            result = JSON.parse(responseText);
-          } catch (e) {
-            throw new Error('Invalid server response');
-          }
-          
-          if (!response.ok) {
-            throw new Error(result.error || `Server error (${response.status})`);
-          }
-          
-          if (!result.success) {
-            throw new Error('Order confirmation failed');
-          }
-          
-          console.log('✅ Order placed! Number:', result.orderNumber);
-          
-          if (onOrderComplete) onOrderComplete(result);
-          if (onUpdateCart) onUpdateCart([]);
-          
-          alert(
-            `✅ Order Placed Successfully!\n\n` +
-            `📋 Order Number: ${result.orderNumber}\n\n` +
-            `Thank you for shopping with OMGees!`
-          );
-          
-          // Reset submitting flag before navigation
-          setIsSubmitting(false);
-          navigate('/');
-          
-        } catch (err) {
-          console.error('❌ Error:', err);
-          alert(`❌ Order Failed\n\n${err.message}\n\nPlease try again or contact support.`);
-          setIsSubmitting(false);
-        }
-      };
+  const processOrder = async () => {
+    try {
+      const formData = new FormData();
       
-      processOrder();
+      const orderData = {
+        type: 'online',
+        customer: {
+          name: name,
+          email: email,
+          contact: contact,
+          address: address
+        },
+        items: activeCartItems.map(item => {
+          let fullProductName = item.name || item.product_name;
+          if (item.selectedVariant && item.selectedVariant.name) {
+            fullProductName = `${fullProductName} - ${item.selectedVariant.name}`;
+          }
+          
+          return {
+            id: item.id || item.product_id,
+            name: fullProductName,
+            selectedVariant: item.selectedVariant || null,
+            price: parseFloat(item.price || 0),
+            quantity: parseInt(item.quantity || 1)
+          };
+        }),
+        total: getTotalPrice(),
+        status: 'pending',
+        shipping: {
+          method: shippingInfo.method,
+          fee: shippingInfo.fee,
+          estimatedDays: shippingInfo.estimatedDays,
+          name: shippingInfo.name
+        },
+        payment: {
+          method: paymentInfo.method,
+          referenceNumber: paymentInfo.referenceNumber || '' 
+        },
+        notes: orderNotes || '',
+        userId: user?.user_id || user?.id || null
+      };
+
+      console.log('📦 Order data:', orderData);
+      
+      formData.append('orderData', JSON.stringify(orderData));
+      
+      if (paymentProof) {
+        formData.append('paymentProof', paymentProof);
+      }
+
+      console.log('🚀 Sending to backend...');
+      const response = await fetch('api/online-order', {
+        method: 'POST',
+        body: formData
+      });
+      
+      const responseText = await response.text();
+      console.log('📡 Response:', responseText);
+      
+      let result;
+      try {
+        result = JSON.parse(responseText);
+      } catch (e) {
+        throw new Error('Invalid server response');
+      }
+      
+      if (!response.ok) {
+        throw new Error(result.error || `Server error (${response.status})`);
+      }
+      
+      if (!result.success) {
+        throw new Error('Order confirmation failed');
+      }
+      
+      console.log('✅ Order placed! Number:', result.orderNumber);
+      
+      // Clear cart
+      if (onOrderComplete) onOrderComplete(result);
+      if (onUpdateCart) onUpdateCart([]);
+      
+      // Show success message with invoice download option
+      const downloadInvoice = window.confirm(
+        `✅ Order Placed Successfully!\n\n` +
+        `📋 Order Number: ${result.orderNumber}\n` +
+        `💰 Total: ₱${result.total.toLocaleString()}\n` +
+        `📧 Email: ${result.customer.email}\n\n` +
+        `An email has been sent for your invoice\n`+
+        'Thank you for shopping with OMGees!\n\n' 
+      );
+      
+      // Navigate to home after confirmation
+      setTimeout(() => {
+        navigate('/');
+      }, 1000);
+      
+    } catch (err) {
+      console.error('❌ Error:', err);
+      alert(`❌ Order Failed\n\n${err.message}\n\nPlease try again or contact support.`);
+    }
   };
+  
+  processOrder();
+};
   
   const StepIndicator = () => (
     <div className="row mb-4">
@@ -435,12 +437,11 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
         <div className="card border-0 shadow-sm">
           <div className="card-body py-3">
             <div className="d-flex justify-content-center align-items-center">
-              {[
-                { step: 1, title: "Cart", icon: "fas fa-shopping-cart" },
-                { step: 2, title: "Info", icon: "fas fa-user" },
-                { step: 3, title: "Shipping", icon: "fas fa-truck" },
-                { step: 4, title: "Payment", icon: "fas fa-credit-card" }
-              ].map((item, index) => (
+                {[
+                  { step: 1, title: "Info", icon: "fas fa-user" },
+                  { step: 2, title: "Shipping", icon: "fas fa-truck" },
+                  { step: 3, title: "Payment", icon: "fas fa-credit-card" }
+                ].map((item, index) => (
                 <div key={item.step} className="d-flex flex-column align-items-center position-relative mx-2">
                   <div 
                     className={`rounded-circle d-flex align-items-center justify-content-center ${
@@ -477,46 +478,6 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
     </div>
   );
 
-  const StockWarningAlert = () => {
-    if (stockWarnings.length === 0) return null;
-
-    return (
-      <div className="alert alert-warning border-0 shadow-sm mb-4">
-        <div className="d-flex align-items-start">
-          <i className="fas fa-exclamation-triangle text-warning me-3 mt-1"></i>
-          <div className="flex-grow-1">
-            <h6 className="alert-heading fw-bold">Stock Availability Issue</h6>
-            <p className="mb-2">Some items in your cart exceed available stock:</p>
-            <ul className="mb-3">
-              {stockWarnings.map((warning, index) => (
-                <li key={index}>
-                  <strong>{warning.itemName}</strong>: 
-                  Requested {warning.requested}, Available {warning.available}
-                </li>
-              ))}
-            </ul>
-            <div className="d-flex gap-2">
-              <button 
-                className="btn btn-warning btn-sm"
-                onClick={fixStockQuantities}
-              >
-                <i className="fas fa-magic me-1"></i>
-                Auto-fix Quantities
-              </button>
-              <button 
-                className="btn btn-outline-secondary btn-sm"
-                onClick={() => navigate('/products/ingredients')}
-              >
-                <i className="fas fa-shopping-cart me-1"></i>
-                Continue Shopping
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   const OrderSummary = () => (
     <div className="card h-100 border-0 shadow-sm">
       <div className="card-header bg-success text-white">
@@ -537,7 +498,7 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
           
           return (
             <div key={`${item.id}-${item.selectedVariant?.id || 'default'}`} 
-                 className={`d-flex align-items-center mb-3 ${warning ? 'border border-warning rounded p-2' : ''}`}>
+                className={`d-flex align-items-center mb-3 ${warning ? 'border border-warning rounded p-2' : ''}`}>
               <img 
                 src={item.image} 
                 alt={item.name}
@@ -552,6 +513,11 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
                   <div className="text-warning small">
                     <i className="fas fa-exclamation-triangle me-1"></i>
                     Only {warning.available} available
+                    {warning.reserved > 0 && (
+                      <span className="d-block">
+                        ({warning.reserved} reserved by other orders)
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -566,7 +532,7 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
         </div>
       </div>
       <div className="card-footer text-muted text-center bg-light border-0">
-        <small>Secure checkout powered by OMGees</small>
+        <small>Secure checkout by OMGees</small>
       </div>
     </div>
   );
@@ -574,75 +540,6 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
   const renderStepContent = () => {
     switch (currentStep) {
       case 1:
-        return (
-          <div className="card h-100 border-0 shadow-sm">
-            <div className="card-header bg-primary text-white">
-              <h5 className="mb-0">Review Your Cart</h5>
-              {stockWarnings.length > 0 && (
-                <small className="d-block mt-1">
-                  <i className="fas fa-exclamation-triangle me-1"></i>
-                  {stockWarnings.length} item(s) have stock issues
-                </small>
-              )}
-            </div>
-            <div className="card-body">
-              <StockWarningAlert />
-              {activeCartItems.map((item) => (
-                <div key={`${item.id}-${item.selectedVariant?.id || 'default'}`} className="d-flex align-items-center border-bottom py-3">
-                  <img 
-                    src={item.image} 
-                    alt={item.name}
-                    className="rounded me-3" 
-                    style={{ width: '60px', height: '60px', objectFit: 'cover' }}
-                    onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = 'https://via.placeholder.com/60'; }}
-                  />
-                  <div className="flex-grow-1">
-                    <h6 className="mb-1">{item.displayName || item.name}</h6>
-                    <p className="text-muted mb-2">₱{item.price.toLocaleString()}</p>
-                    <div className="d-flex align-items-center">
-                      <div className="input-group" style={{ width: '140px' }}>
-                        <button 
-                          className="btn btn-outline-secondary btn-sm" 
-                          type="button"
-                          onClick={() => updateQuantity(item.id, item.selectedVariant?.id, -1)}
-                        >
-                          <i className="fas fa-minus"></i>
-                        </button>
-                        <input 
-                          type="number" 
-                          className="form-control form-control-sm text-center" 
-                          value={item.quantity}
-                          onChange={(e) => handleQuantityChange(item.id, item.selectedVariant?.id, e.target.value)}
-                          min="1"
-                          style={{ width: '60px' }}
-                        />
-                        <button 
-                          className="btn btn-outline-secondary btn-sm" 
-                          type="button"
-                          onClick={() => updateQuantity(item.id, item.selectedVariant?.id, 1)}
-                        >
-                          <i className="fas fa-plus"></i>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-end">
-                    <div className="fw-bold h6 text-primary">₱{(item.price * item.quantity).toLocaleString()}</div>
-                    <button 
-                      className="btn btn-sm btn-outline-danger" 
-                      onClick={() => removeFromCart(item.id, item.selectedVariant?.id)}
-                      style={{ width: '30px', height: '30px', padding: '0' }}
-                    >
-                      <i className="fas fa-trash" style={{ fontSize: '0.7rem' }}></i>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-
-      case 2:
         return (
           <div className="card h-100 border-0 shadow-sm">
             <div className="card-header bg-primary text-white">
@@ -714,7 +611,7 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
           </div>
         );
 
-      case 3:
+      case 2:
         return (
           <div className="card h-100 border-0 shadow-sm">
             <div className="card-header bg-primary text-white">
@@ -733,13 +630,13 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
                   <label className="form-check-label w-100">
                     <div className="d-flex justify-content-between align-items-center">
                       <div>
-                        <strong>Customer Arranged Delivery</strong>
-                        <div className="text-muted small">You book and pay your preferred delivery service</div>
+                        <strong>Arranged Delivery</strong>
+                        <div className="text-muted small">Customer COD for preferred delivery service</div>
                         <div className="text-info small">
-                          <i className="fas fa-mobile-alt me-1"></i>Use Grab, Lalamove, Angkas Padala, etc.
+                          <i className="fas fa-mobile-alt me-1"></i>We use Grab, Lalamove, Angkas Padala, etc.
                         </div>
                       </div>
-                      <div className="fw-bold text-success">PRICES VARY</div>
+                      <div className="fw-bold text-success">Prices may VARY</div>
                     </div>
                   </label>
                 </div>
@@ -800,7 +697,7 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
           </div>
         );
 
-      case 4:
+      case 3:
         return (
           <div className="card h-100 border-0 shadow-sm">
             <div className="card-header bg-primary text-white">
@@ -808,26 +705,6 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
             </div>
             <div className="card-body">
               <div className="mb-4">
-                <div className="form-check mb-3 p-3 border rounded shadow-sm">
-                    <input 
-                      className="form-check-input" 
-                      type="radio" 
-                      name="payment" 
-                      value="cash"
-                      checked={paymentInfo.method === 'cash'}
-                      onChange={(e) => setPaymentInfo({...paymentInfo, method: e.target.value})}
-                    />
-                    <label className="form-check-label w-100">
-                      <div className="d-flex align-items-center">
-                        <i className="fas fa-money-bill-wave me-3 text-success"></i>
-                        <div>
-                          <strong>Cash Payment</strong>
-                          <div className="text-muted small">Pay when picking up</div>
-                        </div>
-                      </div>
-                    </label>
-                  </div>
-
                   <div className="form-check mb-3 p-3 border rounded shadow-sm">
                     <input 
                       className="form-check-input" 
@@ -968,7 +845,7 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
                 <i className="fas fa-arrow-left me-2"></i>Previous
               </button>
               
-              {currentStep < 4 ? (
+              {currentStep < 3 ? (
                 <button 
                   className="btn btn-primary"
                   onClick={nextStep}
@@ -980,17 +857,9 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
                 <button 
                   className="btn btn-success btn-lg"
                   onClick={handleSubmit}
-                  disabled={!validateStep(4) || stockWarnings.length > 0 || isSubmitting}
+                  disabled={!validateStep(4) || stockWarnings.length > 0}
                 >
-                  {isSubmitting ? (
-                    <>
-                      <i className="fas fa-spinner fa-spin me-2"></i>Processing...
-                    </>
-                  ) : (
-                    <>
-                      <i className="fas fa-check me-2"></i>Place Order - ₱{getTotalPrice().toLocaleString()}
-                    </>
-                  )}
+                  <i className="fas fa-check me-2"></i>Place Order - ₱{getTotalPrice().toLocaleString()}
                 </button>
               )}
             </div>
