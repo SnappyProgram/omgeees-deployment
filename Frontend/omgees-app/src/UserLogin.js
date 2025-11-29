@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from './Authentication';
 import { Link, useNavigate } from 'react-router-dom';
+import { API_HOST } from './config';
 import omgeesLogo from './components/images/omgeesLogo.png';
 import axios from 'axios';
 
