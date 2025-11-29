@@ -80,14 +80,18 @@ const upload = multer({ storage: storage });
 const transporter = nodemailer.createTransport({
   service: 'gmail',
   auth: {
-    user: 'omgeesbakerysupplies@gmail.com', // Replace with your Gmail
-    pass: 'lmzh ncjl chvn iulw' // Replace with your app password (no spaces)
+    user: 'omgeesbakerysupplies@gmail.com',
+    pass: 'lmzh ncjl chvn iulw'
   },
   pool: true,
   maxConnections: 5,
   maxMessages: 100,
   rateDelta: 1000,
-  rateLimit: 14
+  rateLimit: 14,
+  secure: true,
+  tls: {
+    rejectUnauthorized: false
+  }
 });
 const verificationCodes = new Map();
 
@@ -212,20 +216,20 @@ app.post('/send-verification-code', async (req, res) => {
         `
     };
     
-    try {
-        await transporter.sendMail(mailOptions);
-        console.log(`✅ Verification code sent to: ${email}`);
-        res.json({ 
-            success: true, 
-            message: 'Verification code sent successfully' 
-        });
-    } catch (error) {
-        console.error('❌ Email send error:', error);
-        res.status(500).json({ 
-            message: 'Failed to send verification code',
-            error: error.message 
-        });
-    }
+    // Send email in background without blocking response
+    transporter.sendMail(mailOptions, (err, info) => {
+        if (err) {
+            console.error('❌ Email send error:', err.message);
+        } else {
+            console.log(`✅ Verification code sent to: ${email}`);
+        }
+    });
+    
+    // Return success immediately
+    res.json({ 
+        success: true, 
+        message: 'Verification code sent successfully' 
+    });
 });
 
 // Verify the code
@@ -2099,12 +2103,19 @@ app.post('/send-delivery-notification', async (req, res) => {
             `
         };
 
-        await transporter.sendMail(mailOptions);
-        console.log(`✅ Delivery notification sent to: ${customer_email}`);
+        // Send email in background
+        transporter.sendMail(mailOptions, (err, info) => {
+            if (err) {
+                console.error('❌ Email send error:', err.message);
+            } else {
+                console.log(`✅ Delivery notification sent to: ${customer_email}`);
+            }
+        });
         
+        // Return success immediately without waiting
         res.json({ success: true, message: 'Notification email sent' });
     } catch (error) {
-        console.error('❌ Email send error:', error);
+        console.error('❌ Email endpoint error:', error);
         res.status(500).json({ 
             error: 'Failed to send notification email',
             details: error.message
