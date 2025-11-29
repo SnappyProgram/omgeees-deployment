@@ -82,7 +82,12 @@ const transporter = nodemailer.createTransport({
   auth: {
     user: 'omgeesbakerysupplies@gmail.com', // Replace with your Gmail
     pass: 'lmzh ncjl chvn iulw' // Replace with your app password (no spaces)
-  }
+  },
+  pool: true,
+  maxConnections: 5,
+  maxMessages: 100,
+  rateDelta: 1000,
+  rateLimit: 14
 });
 const verificationCodes = new Map();
 
@@ -132,11 +137,17 @@ async function sendInvoiceEmail(invoiceData, invoicePath) {
             ]
         };
         
-        await transporter.sendMail(mailOptions);
-        console.log(`✅ Invoice email sent to: ${invoiceData.customer.email}`);
+        // Send email in background without blocking the API response
+        transporter.sendMail(mailOptions, (err, info) => {
+            if (err) {
+                console.error('❌ Failed to send invoice email:', err.message);
+            } else {
+                console.log(`✅ Invoice email sent to: ${invoiceData.customer.email}`);
+            }
+        });
     } catch (error) {
-        console.error('❌ Failed to send invoice email:', error.message);
-        throw error;
+        console.error('❌ Invoice email error:', error.message);
+        // Don't throw - email failure shouldn't break the order
     }
 }
 
