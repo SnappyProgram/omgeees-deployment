@@ -32,13 +32,14 @@ const dbConfig = {
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'omgees-test',
     connectTimeout: 10000,
-    enableKeepAlive: true,
-    keepAliveInitialDelayMs: 0
+    enableKeepAlive: true
 };
 
 const db = mysql.createPool({
     ...dbConfig,
-    connectionLimit: 10
+    connectionLimit: 10,
+    waitForConnections: true,
+    queueLimit: 0
 });
 
 // Verify initial connection
