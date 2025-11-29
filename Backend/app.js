@@ -81,7 +81,7 @@ const transporter = nodemailer.createTransport({
   service: 'gmail',
   auth: {
     user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
-    pass: process.env.EMAIL_PASSWORD || 'lmzhncjlchvniulw'
+    pass: process.env.EMAIL_PASSWORD || 'qnrunlulhvoifbpl'
   },
   connectionTimeout: 10000,
   socketTimeout: 10000,
