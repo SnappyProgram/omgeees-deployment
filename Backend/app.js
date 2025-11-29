@@ -85,7 +85,7 @@ const transporter = nodemailer.createTransport({
   requireTLS: true,
   auth: {
     user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
-    pass: process.env.EMAIL_PASSWORD || 'lmzh ncjl chvn iulw'
+    pass: process.env.EMAIL_PASSWORD || 'lmzhncjlchvniulw'
   },
   pool: false,
   maxConnections: 1,
