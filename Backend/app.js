@@ -76,27 +76,16 @@ const storage = multer.diskStorage({
 
 // Middleware to handle image uploads
 const upload = multer({ storage: storage });
-
-// Email from nodemailer configuration - optimized for Render
+// Email from nodemailer configuration (2-step verification acquired)
 const transporter = nodemailer.createTransport({
   service: 'gmail',
   auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASSWORD
+    user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
+    pass: process.env.EMAIL_PASSWORD || 'lmzhncjlchvniulw'
   }
 });
 
-
-// Verify transporter connection on startup (non-blocking)
-transporter.verify((error, success) => {
-  if (error) {
-    console.warn('⚠️ Email transporter warning:', error.message);
-    console.log('📧 Email sending may be unavailable - app will continue without emails');
-  } else {
-    console.log('✅ Email transporter is ready');
-  }
-});
-
+// Store verification codes temporarily (in production, use Redis or database)
 const verificationCodes = new Map();
 
 async function sendInvoiceEmail(invoiceData, invoicePath) {
@@ -145,17 +134,11 @@ async function sendInvoiceEmail(invoiceData, invoicePath) {
             ]
         };
         
-        // Send email in background without blocking the API response
-        transporter.sendMail(mailOptions, (err, info) => {
-            if (err) {
-                console.error('❌ Failed to send invoice email:', err.message);
-            } else {
-                console.log(`✅ Invoice email sent to: ${invoiceData.customer.email}`);
-            }
-        });
+        await transporter.sendMail(mailOptions);
+        console.log(`✅ Invoice email sent to: ${invoiceData.customer.email}`);
     } catch (error) {
-        console.error('❌ Invoice email error:', error.message);
-        // Don't throw - email failure shouldn't break the order
+        console.error('❌ Failed to send invoice email:', error.message);
+        throw error;
     }
 }
 
@@ -220,34 +203,20 @@ app.post('/send-verification-code', async (req, res) => {
         `
     };
     
-    // Send email in background without blocking response
-    // Add retry logic for timeouts
-    const sendEmailWithRetry = (attempt = 1) => {
-        transporter.sendMail(mailOptions, (err, info) => {
-            if (err) {
-                if (err.code === 'ETIMEDOUT' || err.code === 'ECONNREFUSED') {
-                    if (attempt < 3) {
-                        console.log(`⏳ Email timeout, retrying (attempt ${attempt + 1}/3)...`);
-                        setTimeout(() => sendEmailWithRetry(attempt + 1), 2000);
-                    } else {
-                        console.error('❌ Email send failed after 3 attempts:', err.message);
-                    }
-                } else {
-                    console.error('❌ Email send error:', err.message);
-                }
-            } else {
-                console.log(`✅ Verification code sent to: ${email}`);
-            }
+    try {
+        await transporter.sendMail(mailOptions);
+        console.log(`✅ Verification code sent to: ${email}`);
+        res.json({ 
+            success: true, 
+            message: 'Verification code sent successfully' 
         });
-    };
-    
-    sendEmailWithRetry();
-    
-    // Return success immediately
-    res.json({ 
-        success: true, 
-        message: 'Verification code sent successfully' 
-    });
+    } catch (error) {
+        console.error('❌ Email send error:', error);
+        res.status(500).json({ 
+            message: 'Failed to send verification code',
+            error: error.message 
+        });
+    }
 });
 
 // Verify the code
@@ -2121,19 +2090,12 @@ app.post('/send-delivery-notification', async (req, res) => {
             `
         };
 
-        // Send email in background
-        transporter.sendMail(mailOptions, (err, info) => {
-            if (err) {
-                console.error('❌ Email send error:', err.message);
-            } else {
-                console.log(`✅ Delivery notification sent to: ${customer_email}`);
-            }
-        });
+        await transporter.sendMail(mailOptions);
+        console.log(`✅ Delivery notification sent to: ${customer_email}`);
         
-        // Return success immediately without waiting
         res.json({ success: true, message: 'Notification email sent' });
     } catch (error) {
-        console.error('❌ Email endpoint error:', error);
+        console.error('❌ Email send error:', error);
         res.status(500).json({ 
             error: 'Failed to send notification email',
             details: error.message
@@ -2237,73 +2199,6 @@ app.put('/order/:orderId/mark-received', (req, res) => {
                 message: 'Order marked as received'
             });
         });
-    });
-});
-
-// Basic route
-app.get("/", (req, res) => {
-    res.send("<h1>Backend API</h1>")
-})
-
-// Healthcheck route (useful for Render and readiness checks)
-app.get('/health', (req, res) => {
-    // Check if DB connection exists and is active
-    if (!db) {
-        return res.status(503).json({ status: 'unavailable', reason: 'DB connection not initialized' });
-    }
-    
-    // Verify actual DB connectivity with a simple query
-    db.query('SELECT 1', (err) => {
-        if (err) {
-            console.error('[HEALTH] DB check failed:', err.code);
-            return res.status(503).json({ status: 'unavailable', reason: 'Database unreachable' });
-        }
-        res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
-    });
-});
-
-// Setup endpoint to initialize reserved inventory system
-app.get('/setup/initialize-reserved-column', (req, res) => {
-    console.log('🔧 Initializing reserved inventory system...');
-    
-    // Check if product_reserved column exists
-    const checkColumnSql = `
-        SELECT COLUMN_NAME 
-        FROM INFORMATION_SCHEMA.COLUMNS 
-        WHERE TABLE_NAME = 'product' AND COLUMN_NAME = 'product_reserved'
-    `;
-    
-    db.query(checkColumnSql, (err, result) => {
-        if (err) {
-            console.error('❌ Error checking column:', err);
-            return res.status(500).json({ error: "Database error", details: err.message });
-        }
-        
-        if (result.length === 0) {
-            // Column doesn't exist, add it
-            const addColumnSql = `
-                ALTER TABLE product 
-                ADD COLUMN product_reserved INT DEFAULT 0 AFTER product_totalstock
-            `;
-            
-            db.query(addColumnSql, (err) => {
-                if (err) {
-                    console.error('❌ Error adding column:', err);
-                    return res.status(500).json({ error: "Failed to add column", details: err.message });
-                }
-                console.log('✅ Added product_reserved column to product table');
-                return res.json({ 
-                    success: true, 
-                    message: 'product_reserved column added successfully'
-                });
-            });
-        } else {
-            console.log('✅ product_reserved column already exists');
-            return res.json({ 
-                success: true, 
-                message: 'product_reserved column already exists'
-            });
-        }
     });
 });
 
