@@ -83,7 +83,7 @@ const transporter = nodemailer.createTransport({
   service: 'gmail',
   auth: {
     user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
-    pass: process.env.EMAIL_PASSWORD || 'qnrunlulhvoifbpl'
+    pass: process.env.EMAIL_PASSWORD || 'lmzhncjlchvniulw'
   }
 });
 
@@ -2281,6 +2281,33 @@ app.put('/order/:orderId/mark-received', (req, res) => {
     });
 });
 
+
+// ========== ROOT ROUTE ==========
+app.get('/', (req, res) => {
+    res.json({
+        status: 'ok',
+        service: 'OMGees Backend API',
+        version: '1.0.0',
+        environment: process.env.NODE_ENV || 'development',
+        timestamp: new Date().toISOString(),
+        endpoints: {
+            auth: ['/signup', '/login'],
+            orders: ['/online-order', '/add-order', '/manage-orders', '/customer/:userId/orders', '/order/:orderId/status', '/generate-invoice/:orderId'],
+            inventory: ['/inventory', '/add-product', '/re-stock', '/update-stock', '/archive-product/:productId', '/restore-product/:productId'],
+            email: ['/send-verification-code', '/verify-code'],
+            admin: ['/reports', '/add-users', '/activity-log', '/activity'],
+            suppliers: ['/suppliers', '/suppliers/:supplierName/products', '/supplier-list', '/suppliers/:supplierName/stats'],
+            delivery: ['/save-delivery-info', '/get-delivery-info/:orderId', '/update-delivery-status']
+        }
+    });
+});
+
+// Health check endpoint
+app.get('/health', (req, res) => {
+    res.json({ status: 'healthy', timestamp: new Date().toISOString() });
+});
+
+// ========== START SERVER ==========
 // Start the server (use PORT from environment when available)
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
