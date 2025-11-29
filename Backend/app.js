@@ -78,37 +78,13 @@ const storage = multer.diskStorage({
 const upload = multer({ storage: storage });
 
 // Email from nodemailer configuration (2-step verification acquired)
-// Optimized for production on Render with better connectivity
+// Optimized for production on Render with Gmail service
 const transporter = nodemailer.createTransport({
-  host: 'smtp.gmail.com',
-  port: 587,
-  secure: false,
-  requireTLS: true,
+  service: 'gmail',
   auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASSWORD
-  },
-  // Aggressive connection timeout settings for Render
-  connectionTimeout: 30000,      // 30 seconds to connect
-  socketTimeout: 30000,          // 30 seconds for socket operations
-  greetingTimeout: 10000,        // 10 seconds for SMTP greeting
-  
-  // TLS settings for secure connection
-  tls: {
-    rejectUnauthorized: false,
-    minVersion: 'TLSv1.2'
-  },
-  
-  // Connection pooling - reuse connections
-  pool: true,
-  maxConnections: 3,             // Fewer concurrent connections (more stable)
-  maxMessages: 50,               // Messages per connection before reconnect
-  rateDelta: 30000,              // Time window for rate limit
-  rateLimit: 10,                 // Messages per time window (conservative)
-  
-  // Logger for debugging (only in non-production or when needed)
-  logger: process.env.NODE_ENV === 'production' ? false : true,
-  debug: process.env.NODE_ENV === 'production' ? false : true
+    user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
+    pass: process.env.EMAIL_PASSWORD || 'qnrunlulhvoifbpl'
+  }
 });
 
 // Verify email transporter on startup (non-blocking)
