@@ -76,27 +76,39 @@ const storage = multer.diskStorage({
 
 // Middleware to handle image uploads
 const upload = multer({ storage: storage });
+
 // Email from nodemailer configuration (2-step verification acquired)
+// Optimized for production on Render
 const transporter = nodemailer.createTransport({
   host: 'smtp.gmail.com',
   port: 587,
   secure: false,
   requireTLS: true,
   auth: {
-    user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
-    pass: process.env.EMAIL_PASSWORD || 'qnrunlulhvoifbpl'
+    user: process.env.EMAIL_USER,
+    pass: process.env.EMAIL_PASSWORD
   },
-  connectionTimeout: 10000,
-  socketTimeout: 10000,
-  greetingTimeout: 5000,
+  // Connection timeout settings
+  connectionTimeout: 15000,      // 15 seconds to connect
+  socketTimeout: 15000,          // 15 seconds for socket operations
+  greetingTimeout: 5000,         // 5 seconds for SMTP greeting
+  
+  // TLS settings for secure connection
   tls: {
     rejectUnauthorized: false,
     minVersion: 'TLSv1.2'
   },
-  pool: false,
-  maxConnections: 1,
-  rateDelta: 20000,
-  rateLimit: 5
+  
+  // Connection pooling - reuse connections
+  pool: true,
+  maxConnections: 5,             // Max concurrent connections
+  maxMessages: 100,              // Messages per connection before reconnect
+  rateDelta: 20000,              // Time window for rate limit
+  rateLimit: 20,                 // Messages per time window
+  
+  // Logger for debugging (only in non-production or when needed)
+  logger: process.env.NODE_ENV === 'production' ? false : true,
+  debug: process.env.NODE_ENV === 'production' ? false : true
 });
 
 // Verify email transporter on startup (non-blocking)
@@ -115,7 +127,7 @@ const verificationCodes = new Map();
 async function sendInvoiceEmail(invoiceData, invoicePath) {
     try {
         const mailOptions = {
-            from: 'omgeesbakerysupplies@gmail.com',
+            from: process.env.EMAIL_USER,
             to: invoiceData.customer.email,
             subject: `OMGees - Order Invoice #${invoiceData.orderNumber}`,
             html: `
@@ -189,7 +201,7 @@ app.post('/send-verification-code', async (req, res) => {
     
     // Email content
     const mailOptions = {
-        from: 'omgeesbakerysupplies@gmail.com', // Replace with your Gmail
+        from: process.env.EMAIL_USER,
         to: email,
         subject: 'OMGees - Email Verification Code',
         html: `
@@ -241,21 +253,50 @@ app.post('/send-verification-code', async (req, res) => {
                 return;
             } catch (error) {
                 lastError = error;
-                if (attempt < 3 && (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED')) {
-                    console.log(`⏳ Retry attempt ${attempt + 1}/3 for email send...`);
-                    await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
-                } else if (attempt === 3) {
+                console.error(`⚠️ Attempt ${attempt}/3 failed:`, error.message);
+                
+                // Retry on network/timeout errors
+                if (attempt < 3 && (
+                    error.code === 'ETIMEDOUT' || 
+                    error.code === 'ECONNREFUSED' || 
+                    error.code === 'EHOSTUNREACH' ||
+                    error.response?.code === 421 ||  // Service temporarily unavailable
+                    error.response?.code === 450 ||  // Mailbox unavailable
+                    error.response?.code === 451     // Try again later
+                )) {
+                    const backoffDelay = 1000 * Math.pow(2, attempt - 1); // Exponential backoff
+                    console.log(`⏳ Retry in ${backoffDelay}ms...`);
+                    await new Promise(resolve => setTimeout(resolve, backoffDelay));
+                } else {
+                    // Don't retry on auth or permanent errors
                     throw error;
                 }
             }
         }
     } catch (error) {
         console.error('❌ Email send error:', error.message);
-        // Still return success to user - email will send in background
-        res.json({ 
-            success: true, 
-            message: 'Verification code processing - check your email',
-            note: 'If email does not arrive, try again in a moment'
+        console.error('Error code:', error.code);
+        
+        // Return user-friendly error
+        if (error.response?.code === 535) {
+            return res.status(400).json({
+                success: false,
+                message: 'Email service authentication failed. Please contact support.',
+                error: 'AUTH_FAILED'
+            });
+        } else if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
+            return res.status(503).json({
+                success: false,
+                message: 'Email service temporarily unavailable. Please try again.',
+                error: 'SERVICE_UNAVAILABLE'
+            });
+        }
+        
+        // Generic error response
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to send verification code. Please try again.',
+            error: error.message
         });
     }
 });
