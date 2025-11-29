@@ -1,12 +1,8 @@
 import React, { useState } from 'react';
 import { useAuth } from './Authentication';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import omgeesLogo from './components/images/omgeesLogo.png';
-
-// Import useNavigate for navigation after login -nt
-import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { API_HOST } from './config';
 
 
 function UserLogin() {
@@ -14,12 +10,12 @@ function UserLogin() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState(''); 
 
-  //to navigate after login -
+  //to navigate after login
   const { setBackendUser } = useAuth();
   const navigate = useNavigate();
 
 
-  // Handle form submission for login -nt
+  // Handle form submission for login
   const handleLogin = async (e) => {
     e.preventDefault();
     setError('');
@@ -77,6 +73,18 @@ function UserLogin() {
         <div className="col-12 col-sm-8 col-md-6 col-lg-4">
           <div className="card shadow-lg border-0 rounded-3" style={{ backgroundColor: 'rgba(255, 255, 255, 0.9)' }}>
             <div className="card-body p-3">
+              {/* Back to Home Button */}
+              <div className="text-start mb-2">
+                <Link 
+                  to="/home" 
+                  className="btn btn-sm btn-outline-primary rounded-pill"
+                  style={{ fontSize: '0.8rem' }}
+                >
+                  <i className="fas fa-home me-2"></i>
+                  Home
+                </Link>
+              </div>
+
               <div className="text-center mb-3">
                 <img src={omgeesLogo} alt="OMGees Logo" width="100" height="100" className="d-inline-block align-text-top me-2"/>
                 <p className="text-muted small mb-0">Welcome, please sign in</p>
@@ -121,6 +129,13 @@ function UserLogin() {
                     }} 
                   />
                 </div>
+
+                {error && (
+                  <div className="alert alert-danger py-2 small" role="alert">
+                    <i className="bi bi-exclamation-triangle me-1"></i>
+                    {error}
+                  </div>
+                )}
 
                 <button 
                   type="submit" 
