@@ -1,3 +1,5 @@
+require('dotenv').config();
+
 const express = require("express");
 const mysql = require("mysql2");
 const multer = require('multer');
@@ -80,8 +82,8 @@ const upload = multer({ storage: storage });
 const transporter = nodemailer.createTransport({
   service: 'gmail',
   auth: {
-    user: 'omgeesbakerysupplies@gmail.com',
-    pass: 'lmzh ncjl chvn iulw'
+    user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
+    pass: process.env.EMAIL_PASSWORD || 'lmzh ncjl chvn iulw'
   },
   pool: true,
   maxConnections: 3,
@@ -94,6 +96,17 @@ const transporter = nodemailer.createTransport({
   tls: {
     rejectUnauthorized: false,
     minVersion: 'TLSv1.2'
+  },
+  logger: true,
+  debug: true
+});
+
+// Verify transporter connection on startup
+transporter.verify((error, success) => {
+  if (error) {
+    console.error('❌ Email transporter error:', error);
+  } else {
+    console.log('✅ Email transporter is ready');
   }
 });
 const verificationCodes = new Map();
