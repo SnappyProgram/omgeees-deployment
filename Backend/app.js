@@ -77,28 +77,25 @@ const storage = multer.diskStorage({
 // Middleware to handle image uploads
 const upload = multer({ storage: storage });
 
-
-// Email from nodemailer configuration (2-step verification acquired)
+// Email from nodemailer configuration - optimized for Render
 const transporter = nodemailer.createTransport({
-  service: 'gmail',
+  host: 'smtp.gmail.com',
+  port: 587,
+  secure: false,
+  requireTLS: true,
   auth: {
     user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
-    pass: process.env.EMAIL_PASSWORD || 'lmzh ncjl chvn iulw'
+    pass: process.env.EMAIL_PASSWORD || 'lmzhncjlchvniulw'
   },
-  pool: true,
-  maxConnections: 3,
-  maxMessages: 50,
-  rateDelta: 2000,
-  rateLimit: 10,
-  secure: true,
-  connectionTimeout: 30000,
-  socketTimeout: 30000,
+  connectionUrl: process.env.EMAIL_URL,
+  pool: false,
+  maxConnections: 1,
+  connectionTimeout: 60000,
+  socketTimeout: 60000,
+  greetingTimeout: 30000,
   tls: {
-    rejectUnauthorized: false,
-    minVersion: 'TLSv1.2'
-  },
-  logger: true,
-  debug: true
+    rejectUnauthorized: false
+  }
 });
 
 // Verify transporter connection on startup
@@ -109,6 +106,8 @@ transporter.verify((error, success) => {
     console.log('✅ Email transporter is ready');
   }
 });
+});
+
 const verificationCodes = new Map();
 
 async function sendInvoiceEmail(invoiceData, invoicePath) {
