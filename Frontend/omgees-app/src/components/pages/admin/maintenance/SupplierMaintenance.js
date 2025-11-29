@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_HOST } from '../../../../config';
 
 function SupplierMaintenance() {
   const [supplierList, setSupplierList] = useState([]);

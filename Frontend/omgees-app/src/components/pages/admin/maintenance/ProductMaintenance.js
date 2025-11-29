@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_HOST } from '../../../../config';
 import RestockInventory from './RestockInventory';
 
 function ProductMaintenance() {

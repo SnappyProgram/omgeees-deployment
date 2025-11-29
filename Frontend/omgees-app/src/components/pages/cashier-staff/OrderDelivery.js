@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { API_HOST } from '../../../config';
 
 function OrderDelivery({ user }) {
   const [verifiedOrders, setVerifiedOrders] = useState([]);
@@ -12,7 +13,6 @@ function OrderDelivery({ user }) {
   });
   const [loading, setLoading] = useState(false);
   const [bookingLoading, setBookingLoading] = useState(false);
-  const API_HOST = `${API_HOST}`;
 
   // Prevent body scroll when modal is open
   useEffect(() => {
