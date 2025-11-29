@@ -1,5 +1,5 @@
 const express = require("express");
-const mysql = require("mysql");
+const mysql = require("mysql2");
 const multer = require('multer');
 const path = require('path');
 
@@ -31,7 +31,9 @@ const dbConfig = {
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'omgees-test',
-    connectTimeout: 10000
+    connectTimeout: 10000,
+    enableKeepAlive: true,
+    keepAliveInitialDelayMs: 0
 };
 
 const db = mysql.createPool({
