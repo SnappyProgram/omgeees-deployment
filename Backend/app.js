@@ -82,6 +82,20 @@ const transporter = nodemailer.createTransport({
   auth: {
     user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
     pass: process.env.EMAIL_PASSWORD || 'lmzhncjlchvniulw'
+  },
+  connectionTimeout: 10000,
+  socketTimeout: 10000,
+  maxConnections: 1,
+  pool: true
+});
+
+// Verify email transporter on startup
+transporter.verify((error, success) => {
+  if (error) {
+    console.error('❌ Email transporter error:', error.message);
+    console.log('⚠️  Email credentials may be incorrect or Gmail is blocking the connection');
+  } else {
+    console.log('✅ Email transporter ready - Gmail SMTP connected successfully');
   }
 });
 
