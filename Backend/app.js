@@ -78,7 +78,7 @@ const storage = multer.diskStorage({
 const upload = multer({ storage: storage });
 
 // Email from nodemailer configuration (2-step verification acquired)
-// Optimized for production on Render
+// Optimized for production on Render with better connectivity
 const transporter = nodemailer.createTransport({
   host: 'smtp.gmail.com',
   port: 587,
@@ -88,10 +88,10 @@ const transporter = nodemailer.createTransport({
     user: process.env.EMAIL_USER,
     pass: process.env.EMAIL_PASSWORD
   },
-  // Connection timeout settings
-  connectionTimeout: 15000,      // 15 seconds to connect
-  socketTimeout: 15000,          // 15 seconds for socket operations
-  greetingTimeout: 5000,         // 5 seconds for SMTP greeting
+  // Aggressive connection timeout settings for Render
+  connectionTimeout: 30000,      // 30 seconds to connect
+  socketTimeout: 30000,          // 30 seconds for socket operations
+  greetingTimeout: 10000,        // 10 seconds for SMTP greeting
   
   // TLS settings for secure connection
   tls: {
@@ -101,10 +101,10 @@ const transporter = nodemailer.createTransport({
   
   // Connection pooling - reuse connections
   pool: true,
-  maxConnections: 5,             // Max concurrent connections
-  maxMessages: 100,              // Messages per connection before reconnect
-  rateDelta: 20000,              // Time window for rate limit
-  rateLimit: 20,                 // Messages per time window
+  maxConnections: 3,             // Fewer concurrent connections (more stable)
+  maxMessages: 50,               // Messages per connection before reconnect
+  rateDelta: 30000,              // Time window for rate limit
+  rateLimit: 10,                 // Messages per time window (conservative)
   
   // Logger for debugging (only in non-production or when needed)
   logger: process.env.NODE_ENV === 'production' ? false : true,
@@ -112,17 +112,65 @@ const transporter = nodemailer.createTransport({
 });
 
 // Verify email transporter on startup (non-blocking)
+let transporter_ready = false;
 transporter.verify((error, success) => {
   if (error) {
     console.warn('⚠️ Email transporter warning:', error.message);
     console.log('📧 Make sure EMAIL_USER and EMAIL_PASSWORD are set in environment');
+    console.log('📧 Common solutions:');
+    console.log('   1. Use App Password (not regular Gmail password)');
+    console.log('   2. Enable "Less Secure App Access" if using regular password');
+    console.log('   3. Enable 2-Factor Authentication on your Google Account');
+    transporter_ready = false;
   } else {
     console.log('✅ Email transporter ready - Gmail connected');
+    transporter_ready = true;
   }
 });
 
 // Store verification codes temporarily (in production, use Redis or database)
 const verificationCodes = new Map();
+
+// Helper function to send email with retries
+async function sendEmailWithRetry(mailOptions, maxAttempts = 5) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+            console.log(`📨 Sending email (attempt ${attempt}/${maxAttempts})...`);
+            const result = await transporter.sendMail(mailOptions);
+            console.log(`✅ Email sent successfully to: ${mailOptions.to}`);
+            return result;
+        } catch (error) {
+            console.error(`❌ Attempt ${attempt} failed:`, error.message);
+            
+            // Check if we should retry
+            const shouldRetry = 
+                attempt < maxAttempts && (
+                    error.code === 'ETIMEDOUT' || 
+                    error.code === 'ECONNREFUSED' || 
+                    error.code === 'EHOSTUNREACH' ||
+                    error.code === 'ENOTFOUND' ||
+                    error.code === 'ESOCKET' ||
+                    error.response?.code === 421 ||  // Service temporarily unavailable
+                    error.response?.code === 450 ||  // Mailbox unavailable
+                    error.response?.code === 451 ||  // Try again later
+                    error.response?.code === 452     // Insufficient system storage
+                );
+            
+            if (shouldRetry) {
+                // Exponential backoff: 2s, 4s, 8s, 16s, 32s
+                const delayMs = 2000 * Math.pow(2, attempt - 1);
+                console.log(`⏳ Retrying in ${delayMs}ms...`);
+                await new Promise(resolve => setTimeout(resolve, delayMs));
+            } else {
+                // Permanent error, don't retry
+                console.error(`⛔ Permanent error, not retrying:`, error.message);
+                throw error;
+            }
+        }
+    }
+    
+    throw new Error(`Failed to send email after ${maxAttempts} attempts`);
+}
 
 async function sendInvoiceEmail(invoiceData, invoicePath) {
     try {
@@ -170,10 +218,10 @@ async function sendInvoiceEmail(invoiceData, invoicePath) {
             ]
         };
         
-        await transporter.sendMail(mailOptions);
-        console.log(`✅ Invoice email sent to: ${invoiceData.customer.email}`);
+        await sendEmailWithRetry(mailOptions, 5);
+        console.log(`✅ Invoice email delivered to: ${invoiceData.customer.email}`);
     } catch (error) {
-        console.error('❌ Failed to send invoice email:', error.message);
+        console.error('❌ Failed to send invoice email after all retries:', error.message);
         throw error;
     }
 }
@@ -240,39 +288,12 @@ app.post('/send-verification-code', async (req, res) => {
     };
     
     try {
-        // Send with retry logic for timeouts
-        let lastError;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            try {
-                await transporter.sendMail(mailOptions);
-                console.log(`✅ Verification code sent to: ${email}`);
-                res.json({ 
-                    success: true, 
-                    message: 'Verification code sent successfully' 
-                });
-                return;
-            } catch (error) {
-                lastError = error;
-                console.error(`⚠️ Attempt ${attempt}/3 failed:`, error.message);
-                
-                // Retry on network/timeout errors
-                if (attempt < 3 && (
-                    error.code === 'ETIMEDOUT' || 
-                    error.code === 'ECONNREFUSED' || 
-                    error.code === 'EHOSTUNREACH' ||
-                    error.response?.code === 421 ||  // Service temporarily unavailable
-                    error.response?.code === 450 ||  // Mailbox unavailable
-                    error.response?.code === 451     // Try again later
-                )) {
-                    const backoffDelay = 1000 * Math.pow(2, attempt - 1); // Exponential backoff
-                    console.log(`⏳ Retry in ${backoffDelay}ms...`);
-                    await new Promise(resolve => setTimeout(resolve, backoffDelay));
-                } else {
-                    // Don't retry on auth or permanent errors
-                    throw error;
-                }
-            }
-        }
+        await sendEmailWithRetry(mailOptions, 5);
+        console.log(`✅ Verification code sent to: ${email}`);
+        res.json({ 
+            success: true, 
+            message: 'Verification code sent successfully' 
+        });
     } catch (error) {
         console.error('❌ Email send error:', error.message);
         console.error('Error code:', error.code);
@@ -287,7 +308,7 @@ app.post('/send-verification-code', async (req, res) => {
         } else if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
             return res.status(503).json({
                 success: false,
-                message: 'Email service temporarily unavailable. Please try again.',
+                message: 'Email service temporarily unavailable. Please try again in a moment.',
                 error: 'SERVICE_UNAVAILABLE'
             });
         }
