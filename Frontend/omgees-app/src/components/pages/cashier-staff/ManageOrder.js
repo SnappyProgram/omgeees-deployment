@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { API_HOST } from '../../../config';
 
 function ManageOrder({ user, orders = [], onUpdateOrder }) {
   // Filter states
@@ -9,7 +10,6 @@ function ManageOrder({ user, orders = [], onUpdateOrder }) {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
-  const API_HOST = 'http://localhost:5000';
 
   const getImageSrc = (img) => {
   if (!img) return null;
@@ -42,7 +42,7 @@ const ensureItemsArray = (items) => {
 
 
   useEffect(() => {
-  axios.get('http://localhost:5000/manage-orders')
+  axios.get(`${API_HOST}/manage-orders`)
     .then(res => {
       const orders = res.data.map(order => {
         let customerObj = {};
@@ -128,7 +128,7 @@ const updateOrderStatus = async (orderId, newStatus) => {
     }
     
     const response = await axios.put(
-      `http://localhost:5000/order/${orderToUpdate.order_id}/status`, 
+      `${API_HOST}/order/${orderToUpdate.order_id}/status`, 
       { status: newStatus }
     );
 
@@ -156,7 +156,7 @@ const updateOrderStatus = async (orderId, newStatus) => {
 
       // Verify the update by fetching fresh data
       setTimeout(() => {
-        axios.get(`http://localhost:5000/order/${orderToUpdate.order_id}/status`)
+        axios.get(`${API_HOST}/order/${orderToUpdate.order_id}/status`)
           .then(verifyRes => {
             if (verifyRes.data.success) {
               console.log('Status verified:', verifyRes.data.order.status);
@@ -191,7 +191,7 @@ const updateOrderStatus = async (orderId, newStatus) => {
 
 // ADD THIS HELPER FUNCTION
 const fetchOrders = () => {
-  axios.get('http://localhost:5000/manage-orders')
+  axios.get(`${API_HOST}/manage-orders`)
     .then(res => {
       const orders = res.data.map(order => ({
         ...order,
