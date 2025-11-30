@@ -1,623 +1,383 @@
-import React, { useState, useMemo } from 'react';
-import RestockInventory from './ManageInventory';
-import useInventory from '../../hooks/useInventory';
-import * as XLSX from 'xlsx';
+import React, { useState} from 'react';
+import useInventory from '../../../components/hooks/useInventory';
 
-function ManageInventory({ user, onInventoryUpdate, initialInventory = [], onInitialLoad }) {
-  const [stockFilter, setStockFilter] = useState('all');
-  const [categoryFilter, setCategoryFilter] = useState('all');
+function DeliverInventory() {
+  const [selectedProducts, setSelectedProducts] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
   const [supplierFilter, setSupplierFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [selectedProduct, setSelectedProduct] = useState(null);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [editingProduct, setEditingProduct] = useState(null);
-  const [archivingProduct, setArchivingProduct] = useState(null);
-  const [showExportConfirm, setShowExportConfirm] = useState(false);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [deliveryNote, setDeliveryNote] = useState('');
+  const [deliveryDate, setDeliveryDate] = useState(new Date().toISOString().split('T')[0]);
 
-  const { inventory, isLoading, error,setError,refreshInventory,updateInventory,} = useInventory(true); 
+  const { inventory, isLoading, refreshInventory } = useInventory(true);
 
-  //Generate Excel File
-  const exportToExcel = () => {
-    const excelData = inventory.map(item => {
-      const stockStatus = getStockStatus(item.stock, item.lowStockThreshold);
-      return {
-        'Product ID': item.id,
-        'Product Name': item.name,
-        'Category': item.category,
-        'Price (₱)': item.price,
-        'Stock': item.stock,
-        'Low Stock Threshold': item.lowStockThreshold,
-        'Stock Status': stockStatus.status,
-        'Sold': item.sold,
-        'Status': item.status
-      };
-    });
+  // Get unique suppliers from inventory
+  const suppliers = [...new Set(inventory.map(p => p.supplier))];
 
-    const worksheet = XLSX.utils.json_to_sheet(excelData);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Inventory');
+  // Filter products
+  const filteredProducts = inventory.filter(product => {
+    const matchesSearch = product.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                         product.id.toString().includes(searchQuery);
+    const matchesSupplier = supplierFilter === 'all' || product.supplier === supplierFilter;
+    const isActive = product.status === 'active';
     
-    const date = new Date().toISOString().split('T')[0];
-    XLSX.writeFile(workbook, `Inventory_${date}.xlsx`);
-    setShowExportConfirm(false);
-  };
+    return matchesSearch && matchesSupplier && isActive;
+  });
 
-  const handleInventoryChange = (updatedInventory) => {
-    updateInventory(updatedInventory);
-    if (onInventoryUpdate) {
-      onInventoryUpdate(updatedInventory);
-    }
-  };
-  
-  const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric'
-    });
-  };
-
-  const getStockStatus = (stock, threshold) => {
-    if (stock === 0) return { status: 'Out of Stock', color: 'danger' };
-    if (stock <= threshold) return { status: 'Low Stock', color: 'warning' };
-    if (stock <= threshold * 2) return { status: 'Medium Stock', color: 'info' };
-    return { status: 'In Stock', color: 'success' };
-  };
-
-  // Get unique categories and suppliers for filter dropdowns - memoized
-  const categories = useMemo(() => {
-    return [...new Set(inventory.map(product => product.category))];
-  }, [inventory]);
-
-  const suppliers = useMemo(() => {
-    return [...new Set(inventory.map(product => product.supplier))];
-  }, [inventory]);
-
-  // Memoized filtered products to prevent unnecessary recalculations
-  const filteredProducts = useMemo(() => {
-    return inventory.filter(product => {
-      const categoryMatch = categoryFilter === 'all' || product.category === categoryFilter;
-      const supplierMatch = supplierFilter === 'all' || product.supplier === supplierFilter;
-      
-      // Stock status filter based on threshold
-      const stockStatus = getStockStatus(product.stock, product.lowStockThreshold);
-      const statusMatch = 
-        statusFilter === 'all' ||
-        (statusFilter === 'in-stock' && stockStatus.status === 'In Stock') ||
-        (statusFilter === 'medium-stock' && stockStatus.status === 'Medium Stock') ||
-        (statusFilter === 'low-stock' && stockStatus.status === 'Low Stock') ||
-        (statusFilter === 'out-of-stock' && stockStatus.status === 'Out of Stock');
-      
-      if (stockFilter === 'all') {
-        return categoryMatch && supplierMatch && statusMatch;
-      }
-      
-      const stockLevelMatch = 
-        (stockFilter === 'normal' && stockStatus.status === 'In Stock') ||
-        (stockFilter === 'low' && (stockStatus.status === 'Low Stock' || stockStatus.status === 'Medium Stock')) ||
-        (stockFilter === 'out' && stockStatus.status === 'Out of Stock');
-      
-      return categoryMatch && supplierMatch && statusMatch && stockLevelMatch;
-    });
-  }, [inventory, stockFilter, categoryFilter, supplierFilter, statusFilter]);
-
-  const resetFilters = () => {
-    setStockFilter('all');
-    setCategoryFilter('all');
-    setSupplierFilter('all');
-    setStatusFilter('all');
-  };
-
-  // Memoized product summary to prevent expensive recalculations
-  const productSummary = useMemo(() => {
-    const groupedProducts = {};
-    
-    filteredProducts.forEach(product => {
-      const key = `${product.baseProductId}-${product.name}`;
-      if (!groupedProducts[key]) {
-        groupedProducts[key] = {
-          baseProductId: product.baseProductId,
-          name: product.name,
-          category: product.category,
-          variants: [],
-          totalStock: 0,
-          totalSold: 0,
-          overallStatus: 'In Stock',
-          hasArchivedVariants: false,
-          allVariantsArchived: true
-        };
-      }
-      
-      groupedProducts[key].variants.push(product);
-      groupedProducts[key].totalStock += product.stock;
-      groupedProducts[key].totalSold += product.sold;
-      
-      // Check for archived variants
-      if (product.status === 'inactive') {
-        groupedProducts[key].hasArchivedVariants = true;
-      } else {
-        groupedProducts[key].allVariantsArchived = false;
-      }
-      
-      // Product status or stock-level
-      const variantStatus = getStockStatus(product.stock, product.lowStockThreshold);
-      if (variantStatus.status === 'Out of Stock' || groupedProducts[key].overallStatus === 'Out of Stock') {
-        groupedProducts[key].overallStatus = 'Out of Stock';
-      } else if (variantStatus.status === 'Low Stock' && groupedProducts[key].overallStatus !== 'Out of Stock') {
-        groupedProducts[key].overallStatus = 'Low Stock';
-      } else if (variantStatus.status === 'Medium Stock' && groupedProducts[key].overallStatus === 'In Stock') {
-        groupedProducts[key].overallStatus = 'Medium Stock';
-      }
-      
-      // Override status if all variants are archived
-      if (groupedProducts[key].allVariantsArchived) {
-        groupedProducts[key].overallStatus = 'Archived';
-      }
-    });
-    
-    return Object.values(groupedProducts);
-  }, [filteredProducts]);
-
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'Out of Stock': return 'danger';
-      case 'Low Stock': return 'warning';
-      case 'Medium Stock': return 'warning';
-      case 'Archived': return 'secondary';
-      default: return 'success';
+  // Add product to delivery
+  const addToDelivery = (product) => {
+    if (!selectedProducts.find(p => p.id === product.id)) {
+      setSelectedProducts([...selectedProducts, { 
+        ...product, 
+        inboundQuantity: 0 
+      }]);
     }
   };
 
-  const renderFilters = () => (
-    <div className="row g-3 align-items-end">
-      <div className="col-md-2">
-        <label className="form-label fw-semibold">Stock Level</label>
-        <select 
-          className="form-select"
-          value={stockFilter}
-          onChange={(e) => setStockFilter(e.target.value)}
-        >
-          <option value="all">All Stock Levels</option>
-          <option value="normal">In Stock</option>
-          <option value="low">Low/Medium Stock</option>
-          <option value="out">Out of Stock</option>
-        </select>
-      </div>
-      <div className="col-md-2">
-        <label className="form-label fw-semibold">Category</label>
-        <select 
-          className="form-select"
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-        >
-          <option value="all">All Categories</option>
-          {categories.map(category => (
-            <option key={category} value={category}>
-              {category ? category.charAt(0).toUpperCase() + category.slice(1) : ""}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="col-md-2">
-        <label className="form-label fw-semibold">Supplier</label>
-        <select 
-          className="form-select"
-          value={supplierFilter}
-          onChange={(e) => setSupplierFilter(e.target.value)}
-        >
-          <option value="all">All Suppliers</option>
-          {suppliers.map(supplier => (
-            <option key={supplier} value={supplier}>
-              {supplier}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="col-md-2">
-        <label className="form-label fw-semibold">Stock Status</label>
-        <select 
-          className="form-select"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-        >
-          <option value="all">All Stock Status</option>
-          <option value="in-stock">In Stock</option>
-          <option value="medium-stock">Medium Stock</option>
-          <option value="low-stock">Low Stock</option>
-          <option value="out-of-stock">Out of Stock</option>
-        </select>
-      </div>
-      <div className="col-md-4">
-        <div className="d-flex gap-2">
-          <button className="btn btn-outline-danger" onClick={resetFilters}>
-            <i className="bi bi-arrow-clockwise"></i> Reset
-          </button>
-          <button className="btn btn-outline-success" onClick={() => setShowAddModal(true)}>
-            <i className="fas fa-plus me-2"></i>Add Product
-          </button>
-             <button className="btn btn-outline-success" onClick={() => setShowExportConfirm(true)}>
-            <i className="fas fa-file-excel me-2"></i>Export to Excel
-          </button>
-        </div>
-      </div>                  
-    </div>
-  );
+  // Update inbound quantity
+  const updateInboundQuantity = (productId, quantity) => {
+    setSelectedProducts(selectedProducts.map(p => 
+      p.id === productId ? { ...p, inboundQuantity: parseInt(quantity) || 0 } : p
+    ));
+  };
 
-  const renderTableHeader = () => (
-    <thead className="table-dark sticky-top">
-      <tr>
-        <th scope="col">Product Name</th>
-        <th scope="col" className="text-center">Category</th>
-        <th scope="col" className="text-center">Variants</th>
-        <th scope="col" className="text-center">Total Stock</th>
-        <th scope="col" className="text-center">Total Sold</th>
-        <th scope="col" className="text-center">Status</th>
-        <th scope="col" className="text-center">Actions</th>
-      </tr>
-    </thead>
-  );
+  // Remove from delivery
+  const removeFromDelivery = (productId) => {
+    setSelectedProducts(selectedProducts.filter(p => p.id !== productId));
+  };
 
-  const renderTableRow = (productGroup) => (
-    <tr key={`${productGroup.baseProductId}-${productGroup.name}`} 
-        className={productGroup.allVariantsArchived ? 'table-secondary' : ''}>
-      <td className="fw-semibold">
-        {productGroup.name}
-        {productGroup.hasArchivedVariants && !productGroup.allVariantsArchived && (
-          <small className="text-muted d-block">
-            <i className="fas fa-info-circle me-1"></i>Contains archived variants
-          </small>
-        )}
-      </td>
-      <td className="text-center">
-        <span>{productGroup.category}</span>
-      </td>
-      <td className="text-center">
-        {productGroup.variants.length}
-        {productGroup.hasArchivedVariants && (
-          <small className="text-muted d-block">
-            {productGroup.variants.filter(v => v.status === 'active').length} active
-          </small>
-        )}
-      </td>
-      <td className="text-center">{productGroup.totalStock}</td>
-      <td className="text-center">{productGroup.totalSold}</td>
-      <td className="text-center">
-        <span>{productGroup.overallStatus}</span>
-      </td>
-      <td className="text-center">
-        <div className="btn-group" role="group">
-          <button 
-            className="btn btn-sm btn-outline-primary"
-            onClick={() => setSelectedProduct(productGroup)}
-            title="View Details"
-          >
-            <i className="fas fa-eye"></i>
-          </button>
-          <button 
-            className="btn btn-sm btn-outline-danger"
-            onClick={() => setArchivingProduct(productGroup.variants[0])}
-            title="Archive/Restore"
-          >
-            <i className="fas fa-archive"></i>
-          </button>
-          <button 
-            className="btn btn-sm btn-outline-warning"
-            onClick={() => setEditingProduct(productGroup.variants[0])}
-            title="Edit Product"
-          >
-            <i className="fas fa-edit"></i>
-          </button>
-        </div>
-      </td>
-    </tr>
-  );
+  // Get detected supplier from selected products
+  const getDetectedSupplier = () => {
+    if (selectedProducts.length === 0) return null;
+    
+    const suppliers = [...new Set(selectedProducts.map(p => p.supplier))];
+    
+    if (suppliers.length === 1) {
+      return suppliers[0];
+    } else if (suppliers.length > 1) {
+      return 'Multiple Suppliers';
+    }
+    return null;
+  };
 
-  const renderEmptyState = () => (
-    <tr>
-      <td colSpan="7" className="text-center py-5 text-muted">
-        <i className="bi bi-inbox fs-1 d-block mb-3"></i>
-        <h5>No products found</h5>
-        <p>Try adjusting your filters</p>
-      </td>
-    </tr>
-  );
+  // Submit delivery
+  const handleSubmitDelivery = async () => {
+    const validProducts = selectedProducts.filter(p => p.inboundQuantity > 0);
+    
+    if (validProducts.length === 0) {
+      alert('Please add quantities for at least one product');
+      return;
+    }
 
-  const ProductDetailsModal = () => {
-    if (!selectedProduct) return null;
+    const detectedSupplier = getDetectedSupplier();
+    if (!detectedSupplier || detectedSupplier === 'Multiple Suppliers') {
+      alert('Please ensure all products are from the same supplier');
+      return;
+    }
 
-    return (
-      <div className="modal show d-block" style={{backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050}}>
-        <div className="modal-dialog modal-xl">
-          <div className="modal-content">
-            <div className="modal-header">
-              <h5 className="modal-title">Product Details - {selectedProduct.name}</h5>
-              <button 
-                type="button" 
-                className="btn-close" 
-                onClick={() => setSelectedProduct(null)}
-              ></button>
-            </div>
-            <div className="modal-body">
-              <div className="row mb-4">
-                <div className="col-md-4">
-                  <img 
-                    src={selectedProduct.variants[0].image} 
-                    className="img-fluid rounded" 
-                    alt={selectedProduct.name}
-                    style={{width: '100%', height: '200px', objectFit: 'cover'}}
-                  />
-                </div>
-                <div className="col-md-8">
-                  <h6>Product Information</h6>
-                  <table className="table table-sm">
-                    <tbody>
-                      <tr>
-                        <td><strong>Base Product ID:</strong></td>
-                        <td>#{selectedProduct.baseProductId.toString().padStart(3, '0')}</td>
-                      </tr>
-                      <tr>
-                        <td><strong>Category:</strong></td>
-                        <td><span className="badge bg-secondary">{selectedProduct.category}</span></td>
-                      </tr>
-                      <tr>
-                        <td><strong>Supplier:</strong></td>
-                        <td>{selectedProduct.variants[0].supplier}</td>
-                      </tr>
-                      <tr>
-                        <td><strong>Total Variants:</strong></td>
-                        <td>{selectedProduct.variants.length}</td>
-                      </tr>
-                      <tr>
-                        <td><strong>Active Variants:</strong></td>
-                        <td>{selectedProduct.variants.filter(v => v.status === 'active').length}</td>
-                      </tr>
-                      <tr>
-                        <td><strong>Overall Status:</strong></td>
-                        <td>
-                          <span className={`badge bg-${getStatusColor(selectedProduct.overallStatus)}`}>
-                            {selectedProduct.overallStatus}
-                          </span>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+    try {
+      // Update each product's stock
+      for (const product of validProducts) {
+        const newStock = product.stock + product.inboundQuantity;
+        
+        await fetch(`${API_HOST}/re-stock`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            product_id: product.id,
+            new_stock: newStock
+          })
+        });
 
-              <div className="row mb-4">
-                <div className="col-12">
-                  <h6>Description</h6>
-                  <p className="text-muted">{selectedProduct.variants[0].description}</p>
-                </div>
-              </div>
+        // Log activity
+        await fetch(`${API_HOST}/activity-log`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            activity: 'Inbound Delivery',
+            user: 'inventory-staff',
+            type: 'inventory',
+            details: `Product: ${product.name} (${product.size}), Received: ${product.inboundQuantity} units, Supplier: ${detectedSupplier}`
+          })
+        });
+      }
 
-              <div className="row">
-                <div className="col-12">
-                  <h6>Product Variants</h6>
-                  <div className="table-responsive">
-                    <table className="table table-striped table-sm">
-                      <thead>
-                        <tr>
-                          <th>Product ID</th>
-                          <th>Variant</th>
-                          <th>Price</th>
-                          <th>Stock</th>
-                          <th>Low Stock Threshold</th>
-                          <th>Sold</th>
-                          <th>Last Restocked</th>
-                          <th>Status</th>
-                          <th>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedProduct.variants.map((variant) => {
-                          const stockStatus = getStockStatus(variant.stock, variant.lowStockThreshold);
-                          const isArchived = variant.status === 'inactive';
-                          return (
-                            <tr key={variant.id} className={isArchived ? 'table-secondary' : ''}>
-                              <td><strong>#{variant.id}</strong></td>
-                              <td><strong>{variant.size}</strong></td>
-                              <td>₱{variant.price.toLocaleString()}</td>
-                              <td>{variant.stock}</td>
-                              <td>{variant.lowStockThreshold}</td>
-                              <td>{variant.sold}</td>
-                              <td>{formatDate(variant.lastRestocked)}</td>
-                              <td>
-                                <div className="d-flex flex-column gap-1">
-                                  <span className={`badge bg-${stockStatus.color}`}>
-                                    {stockStatus.status}
-                                  </span>
-                                  <span className={`badge bg-${isArchived ? 'secondary' : 'success'}`}>
-                                    {isArchived ? 'Archived' : 'Active'}
-                                  </span>
-                                </div>
-                              </td>
-                              <td>
-                                <div className="btn-group" role="group">
-                                  <button 
-                                    className="btn btn-xs btn-outline-danger"
-                                    onClick={() => {
-                                      setArchivingProduct(variant);
-                                      setSelectedProduct(null);
-                                    }}
-                                    title="Archive/Restore"
-                                  >
-                                    <i className="fas fa-archive"></i>
-                                  </button>
-                                  <button 
-                                    className="btn btn-xs btn-outline-warning"
-                                    onClick={() => {
-                                      setEditingProduct(variant);
-                                      setSelectedProduct(null);
-                                    }}
-                                    title="Edit"
-                                  >
-                                    <i className="fas fa-edit"></i>
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                      <tfoot>
-                        <tr className="table-secondary">
-                          <td colSpan="2"><strong>Total</strong></td>
-                          <td>-</td>
-                          <td><strong>{selectedProduct.totalStock}</strong></td>
-                          <td>-</td>
-                          <td><strong>{selectedProduct.totalSold}</strong></td>
-                          <td>-</td>
-                          <td>-</td>
-                          <td>-</td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div className="modal-footer">
-              <button type="button" className="btn btn-outline-success" onClick={() => setSelectedProduct(null)}>
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+      alert(`✅ Delivery Received!\n\n${validProducts.length} products updated successfully.`);
+      
+      // Reset form
+      setSelectedProducts([]);
+      setDeliveryNote('');
+      setShowConfirmModal(false);
+      
+      // Refresh inventory
+      refreshInventory();
+      
+    } catch (error) {
+      console.error('Error submitting delivery:', error);
+      alert('❌ Failed to process delivery. Please try again.');
+    }
   };
 
   return (
-    <>
-    {isLoading && (
-      <div className="position-fixed top-0 end-0 m-3" style={{ zIndex: 9999 }}>
-        <div className="alert alert-info alert-dismissible fade show shadow-sm" role="alert">
-          <div className="d-flex align-items-center">
-            <div className="spinner-border spinner-border-sm me-2" role="status">
-              <span className="visually-hidden">Loading...</span>
-            </div>
-            <strong>Loading inventory...</strong>
-          </div>
-        </div>
-      </div>
-    )}
-
-    {/* Show error state with dismiss button */}
-    {error && (
-      <div className="position-fixed top-0 end-0 m-3" style={{ zIndex: 9999 }}>
-        <div className="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
-          <i className="fas fa-exclamation-circle me-2"></i>
-          <strong>Error:</strong> {error}
-          <button 
-            type="button" 
-            className="btn-close" 
-            onClick={() => setError(null)}
-            aria-label="Close"
-          ></button>
-        </div>
-      </div>
-    )}
-    
     <div className="container-fluid bg-light min-vh-100">
       <div className="container py-5">
         <div className="row">
-          <div className="col-12">
-            <div className="card border-0 shadow-sm">
-              
-              {/* Inventory Header */}
-              <div className="card-header bg-white border-0 pb-4">
-                <div className="d-flex justify-content-between align-items-center mb-3">
-                  <h2 className="mb-0">Inventory Management</h2>
-                </div>
-                {renderFilters()}
+          {/* Left: Product Selection */}
+          <div className="col-md-6 mb-4">
+            <div className="card border-0 shadow-sm h-100">
+              <div className="card-header bg-success text-white">
+                <h5 className="mb-0">
+                  <i className="fas fa-search me-2"></i>
+                  Select Products
+                </h5>
               </div>
-              
-              {/* Inventory Body - Table */}
-              <div className="card-body p-0 mt-3">
-                <div className="table-responsive" style={{maxHeight: '500px', overflowY: 'auto'}}>
-                  <table className="table table-hover mb-0">
-                    {renderTableHeader()}
+              <div className="card-body">
+                {/* Search & Filter */}
+                <div className="row g-3 mb-3">
+                  <div className="col-md-6">
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="Search products..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                    />
+                  </div>
+                  <div className="col-md-6">
+                    <select 
+                      className="form-select"
+                      value={supplierFilter}
+                      onChange={(e) => setSupplierFilter(e.target.value)}
+                    >
+                      <option value="all">All Suppliers</option>
+                      {suppliers.map(supplier => (
+                        <option key={supplier} value={supplier}>{supplier}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Product List */}
+                <div style={{maxHeight: '500px', overflowY: 'auto'}}>
+                  {isLoading ? (
+                    <div className="text-center py-5">
+                      <div className="spinner-border" role="status"></div>
+                      <p className="mt-2">Loading products...</p>
+                    </div>
+                  ) : filteredProducts.length > 0 ? (
+                    filteredProducts.map(product => (
+                      <div key={product.id} className="card mb-2 shadow-sm">
+                        <div className="card-body p-2">
+                          <div className="d-flex align-items-center">
+                            <img 
+                              src={product.image} 
+                              alt={product.name}
+                              style={{width: '50px', height: '50px', objectFit: 'cover'}}
+                              className="rounded me-3"
+                            />
+                            <div className="flex-grow-1">
+                              <strong className="d-block">{product.name}</strong>
+                              <small className="text-muted">
+                                {product.size} • Current: {product.stock} units
+                              </small>
+                            </div>
+                            <button 
+                              className="btn btn-sm btn-success"
+                              onClick={() => addToDelivery(product)}
+                              disabled={selectedProducts.find(p => p.id === product.id)}
+                            >
+                              <i className="fas fa-plus"></i>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="text-center py-5 text-muted">
+                      <i className="bi bi-inbox fs-1 d-block mb-3"></i>
+                      <p>No products found</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Delivery Summary */}
+          <div className="col-md-6 mb-4">
+            <div className="card border-0 shadow-sm h-100">
+              <div className="card-header bg-success text-white">
+                <h5 className="mb-0">
+                  <i className="fas fa-truck-loading me-2"></i>
+                  Inbound Delivery
+                </h5>
+              </div>
+              <div className="card-body">
+                {/* Delivery Info */}
+                <div className="mb-3">
+                  <label className="form-label fw-semibold">Detected Supplier</label>
+                  <div className="alert alert-info mb-0 py-2">
+                    {selectedProducts.length === 0 ? (
+                      <span className="text-muted"><i className="fas fa-info-circle me-2"></i>No products selected</span>
+                    ) : getDetectedSupplier() === 'Multiple Suppliers' ? (
+                      <span className="text-danger"><i className="fas fa-exclamation-triangle me-2"></i>Multiple suppliers detected - please select products from one supplier only</span>
+                    ) : (
+                      <span className="text-success"><i className="fas fa-check-circle me-2"></i><strong>{getDetectedSupplier()}</strong></span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="row g-3 mb-3">
+                  <div className="col-md-6">
+                    <label className="form-label fw-semibold">Delivery Date</label>
+                    <input 
+                      type="date"
+                      className="form-control"
+                      value={deliveryDate}
+                      onChange={(e) => setDeliveryDate(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="mb-3">
+                  <label className="form-label fw-semibold">Delivery Note (Optional)</label>
+                  <textarea 
+                    className="form-control"
+                    rows="2"
+                    value={deliveryNote}
+                    onChange={(e) => setDeliveryNote(e.target.value)}
+                    placeholder="Add notes about this delivery..."
+                  ></textarea>
+                </div>
+
+                <hr />
+
+                {/* Selected Products */}
+                <h6 className="mb-3">Products to Receive ({selectedProducts.length})</h6>
+                <div style={{maxHeight: '300px', overflowY: 'auto'}}>
+                  {selectedProducts.length > 0 ? (
+                    selectedProducts.map(product => (
+                      <div key={product.id} className="card mb-2">
+                        <div className="card-body p-2">
+                          <div className="d-flex align-items-center gap-2">
+                            <div className="flex-grow-1">
+                              <strong className="d-block small">{product.name}</strong>
+                              <small className="text-muted">{product.size}</small>
+                            </div>
+                            <input 
+                              type="number"
+                              className="form-control form-control-sm"
+                              style={{width: '80px'}}
+                              value={product.inboundQuantity}
+                              onChange={(e) => updateInboundQuantity(product.id, e.target.value)}
+                              min="0"
+                              placeholder="Qty"
+                            />
+                            <button 
+                              className="btn btn-sm btn-outline-danger"
+                              onClick={() => removeFromDelivery(product.id)}
+                            >
+                              <i className="fas fa-times"></i>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="text-center py-4 text-muted">
+                      <i className="fas fa-box-open fs-1 d-block mb-2"></i>
+                      <small>No products selected</small>
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="card-footer bg-light">
+                <button 
+                  className="btn btn-success w-100"
+                  onClick={() => setShowConfirmModal(true)}
+                  disabled={
+                    selectedProducts.filter(p => p.inboundQuantity > 0).length === 0 || 
+                    !getDetectedSupplier() || 
+                    getDetectedSupplier() === 'Multiple Suppliers'
+                  }
+                >
+                  <i className="fas fa-check me-2"></i>
+                  Receive Delivery ({selectedProducts.filter(p => p.inboundQuantity > 0).length} items)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Confirmation Modal */}
+      {showConfirmModal && (
+        <div className="modal show d-block" style={{backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050}}>
+          <div className="modal-dialog modal-lg">
+            <div className="modal-content">
+              <div className="modal-header bg-success text-white">
+                <h5 className="modal-title">
+                  <i className="fas fa-clipboard-check me-2"></i>
+                  Confirm Inbound Delivery
+                </h5>
+                <button type="button" className="btn-close btn-close-white" onClick={() => setShowConfirmModal(false)}></button>
+              </div>
+              <div className="modal-body">
+                <div className="alert alert-info">
+                  <i className="fas fa-info-circle me-2"></i>
+                  <strong>Delivery Information</strong>
+                  <div className="mt-2">
+                    <p className="mb-1"><strong>Supplier:</strong> {getDetectedSupplier()}</p>
+                    <p className="mb-1"><strong>Date:</strong> {new Date(deliveryDate).toLocaleDateString()}</p>
+                    {deliveryNote && <p className="mb-0"><strong>Note:</strong> {deliveryNote}</p>}
+                  </div>
+                </div>
+
+                <h6>Products to Receive:</h6>
+                <div className="table-responsive">
+                  <table className="table table-sm">
+                    <thead>
+                      <tr>
+                        <th>Product</th>
+                        <th>Variant</th>
+                        <th className="text-end">Current Stock</th>
+                        <th className="text-end">Receiving</th>
+                        <th className="text-end">New Stock</th>
+                      </tr>
+                    </thead>
                     <tbody>
-                      {productSummary.length > 0 
-                        ? productSummary.map(renderTableRow)
-                        : renderEmptyState()
-                      }
+                      {selectedProducts.filter(p => p.inboundQuantity > 0).map(product => (
+                        <tr key={product.id}>
+                          <td>{product.name}</td>
+                          <td>{product.size}</td>
+                          <td className="text-end">{product.stock}</td>
+                          <td className="text-end text-success"><strong>+{product.inboundQuantity}</strong></td>
+                          <td className="text-end"><strong>{product.stock + product.inboundQuantity}</strong></td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
               </div>
-              
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* For Product Details to show */}
-      <ProductDetailsModal />
-      
-      {/* Export Confirmation Modal */}
-      {showExportConfirm && (
-        <div className="modal show d-block" style={{backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050}}>
-          <div className="modal-dialog modal-dialog-centered">
-            <div className="modal-content">
-              <div className="modal-header">
-                <h5 className="modal-title">
-                  <i className="fas fa-file-excel text-success me-2"></i>
-                  Export Inventory to Excel
-                </h5>
-                <button 
-                  type="button" 
-                  className="btn-close" 
-                  onClick={() => setShowExportConfirm(false)}
-                ></button>
-              </div>
-              <div className="modal-body">
-                <p className="mb-2">
-                  You are about to export <strong>{inventory.length} products</strong> to an Excel file.
-                </p>
-                <p className="text-muted mb-0">
-                  <i className="fas fa-info-circle me-1"></i>
-                  The file will include product details, stock levels, and stock status.
-                </p>
-              </div>
               <div className="modal-footer">
-                <button 
-                  type="button" 
-                  className="btn btn-secondary" 
-                  onClick={() => setShowExportConfirm(false)}
-                >
+                <button className="btn btn-secondary" onClick={() => setShowConfirmModal(false)}>
                   Cancel
                 </button>
-                <button 
-                  type="button" 
-                  className="btn btn-success" 
-                  onClick={exportToExcel}
-                >
-                  <i className="fas fa-download me-2"></i>
-                  Export Now
+                <button className="btn btn-success" onClick={handleSubmitDelivery}>
+                  <i className="fas fa-check me-2"></i>
+                  Confirm & Receive
                 </button>
               </div>
             </div>
           </div>
         </div>
       )}
-      
-      {/* Archive Modal (formerly RestockInventory) */}
-      <RestockInventory 
-        inventory={inventory}
-        setInventory={handleInventoryChange}
-        showAddModal={showAddModal}
-        setShowAddModal={setShowAddModal}
-        editingProduct={editingProduct}
-        setEditingProduct={setEditingProduct}
-        selectedProduct={archivingProduct}
-        setSelectedProduct={setArchivingProduct}
-        onProductAdded={refreshInventory}
-      />
     </div>
-  </>
   );
 }
 
-export default ManageInventory;
+export default DeliverInventory;
