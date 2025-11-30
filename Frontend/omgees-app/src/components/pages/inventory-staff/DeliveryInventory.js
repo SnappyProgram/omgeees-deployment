@@ -1,5 +1,6 @@
 import React, { useState} from 'react';
 import useInventory from '../../../components/hooks/useInventory';
+import { API_HOST } from '../../../config';
 
 function DeliverInventory() {
   const [selectedProducts, setSelectedProducts] = useState([]);
