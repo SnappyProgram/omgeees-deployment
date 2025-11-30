@@ -472,278 +472,299 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
 
     const paymentProofPath = req.file ? `/uploads/${req.file.filename}` : null;
 
-    db.beginTransaction((err) => {
+    // Get a connection from the pool for transaction
+    db.getConnection((err, connection) => {
         if (err) {
-            console.error('❌ Transaction error:', err.message);
-            return res.status(500).json({ error: "Transaction failed: " + err.message });
+            console.error('❌ Connection error:', err.message);
+            return res.status(500).json({ error: "Database connection failed: " + err.message });
         }
 
-        console.log('\n📊 STEP 1: Checking stock availability...');
-        
-        const stockCheckPromises = items.map((item, idx) => {
-            return new Promise((resolve, reject) => {
-                console.log(`  Checking item ${idx + 1}: ID=${item.id}, Qty=${item.quantity}`);
-                
-                if (!item.id) {
-                    console.error(`  ❌ Item ${idx + 1} has no ID!`, item);
-                    return reject(new Error(`Item "${item.name}" is missing product ID`));
-                }
-                
-                const checkSql = `
-                    SELECT 
-                        product_id,
-                        product_name,
-                        product_totalstock,
-                        product_reservedstock,
-                        (product_totalstock - product_reservedstock) as available_stock
-                    FROM product 
-                    WHERE product_id = ?
-                `;
-                
-                db.query(checkSql, [item.id], (err, result) => {
-                    if (err) {
-                        console.error(`  ❌ SQL Error for item ${idx + 1}:`, err.message);
-                        return reject(err);
-                    }
-                    
-                    if (result.length === 0) {
-                        console.error(`  ❌ Product not found: ID=${item.id}`);
-                        return reject(new Error(`Product not found: ${item.name} (ID: ${item.id})`));
-                    }
-                    
-                    const product = result[0];
-                    const availableStock = product.available_stock;
-                    
-                    console.log(`  ✅ ${product.product_name}: Total=${product.product_totalstock}, Reserved=${product.product_reservedstock}, Available=${availableStock}, Requested=${item.quantity}`);
-                    
-                    if (availableStock < item.quantity) {
-                        console.error(`  ❌ Insufficient stock!`);
-                        return reject(new Error(
-                            `Insufficient stock for ${product.product_name}. ` +
-                            `Available: ${availableStock}, Requested: ${item.quantity}`
-                        ));
-                    }
-                    
-                    resolve(product);
-                });
-            });
-        });
+        connection.beginTransaction((err) => {
+            if (err) {
+                connection.release();
+                console.error('❌ Transaction error:', err.message);
+                return res.status(500).json({ error: "Transaction failed: " + err.message });
+            }
 
-        Promise.all(stockCheckPromises)
-            .then(() => {
-                console.log('\n🔒 STEP 2: Reserving stock...');
-                
-                const reserveStockPromises = items.map((item, idx) => {
-                    return new Promise((resolve, reject) => {
-                        const reserveSql = `
-                            UPDATE product 
-                            SET product_reservedstock = product_reservedstock + ?
-                            WHERE product_id = ?
-                        `;
+            console.log('\n📊 STEP 1: Checking stock availability...');
+            
+            const stockCheckPromises = items.map((item, idx) => {
+                return new Promise((resolve, reject) => {
+                    console.log(`  Checking item ${idx + 1}: ID=${item.id}, Qty=${item.quantity}`);
+                    
+                    if (!item.id) {
+                        console.error(`  ❌ Item ${idx + 1} has no ID!`, item);
+                        return reject(new Error(`Item "${item.name}" is missing product ID`));
+                    }
+                    
+                    const checkSql = `
+                        SELECT 
+                            product_id,
+                            product_name,
+                            product_totalstock,
+                            product_reservedstock,
+                            (product_totalstock - product_reservedstock) as available_stock
+                        FROM product 
+                        WHERE product_id = ?
+                    `;
+                    
+                    connection.query(checkSql, [item.id], (err, result) => {
+                        if (err) {
+                            console.error(`  ❌ SQL Error for item ${idx + 1}:`, err.message);
+                            return reject(err);
+                        }
                         
-                        console.log(`  Reserving ${item.quantity} units of product ID ${item.id}`);
+                        if (result.length === 0) {
+                            console.error(`  ❌ Product not found: ID=${item.id}`);
+                            return reject(new Error(`Product not found: ${item.name} (ID: ${item.id})`));
+                        }
                         
-                        db.query(reserveSql, [item.quantity, item.id], (err, result) => {
-                            if (err) {
-                                console.error(`  ❌ Reserve error for item ${idx + 1}:`, err.message);
-                                return reject(err);
-                            }
-                            console.log(`  ✅ Reserved ${item.quantity} units`);
-                            resolve(result);
-                        });
+                        const product = result[0];
+                        const availableStock = product.available_stock;
+                        
+                        console.log(`  ✅ ${product.product_name}: Total=${product.product_totalstock}, Reserved=${product.product_reservedstock}, Available=${availableStock}, Requested=${item.quantity}`);
+                        
+                        if (availableStock < item.quantity) {
+                            console.error(`  ❌ Insufficient stock!`);
+                            return reject(new Error(
+                                `Insufficient stock for ${product.product_name}. ` +
+                                `Available: ${availableStock}, Requested: ${item.quantity}`
+                            ));
+                        }
+                        
+                        resolve(product);
                     });
                 });
+            });
 
-                return Promise.all(reserveStockPromises);
-            })
-            .then(() => {
-                console.log('\n📝 STEP 3: Creating order record...');
-                
-                const orderNumber = `ORD-${Date.now()}`;
-                const customer = order.customer || {};
-                const customerName = (customer.name || 'Guest').trim();
-                const customerEmail = (customer.email || '').trim() || null;
-                const customerPhone = (customer.contact || '').trim() || null;
-                const customerAddress = (customer.address || '').trim() || null;
-
-                const orderSql = `
-                    INSERT INTO orders (
-                        order_number, order_type, user_id, 
-                        customer_name, customer_email, customer_phone, customer_address,
-                        subtotal, shipping_fee, total, 
-                        status, payment_method, payment_status, payment_proof, payment_reference,
-                        shipping_method, order_notes
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                `;
-
-                const shipping = order.shipping || {};
-                const payment = order.payment || {};
-                const subtotal = order.total - (shipping.fee || 0);
-                
-                const orderValues = [
-                    orderNumber,
-                    order.type || 'online',
-                    order.userId || null,
-                    customerName,
-                    customerEmail,
-                    customerPhone,
-                    customerAddress,
-                    subtotal,
-                    shipping.fee || 0,
-                    order.total,
-                    'pending',
-                    payment.method || 'cash',
-                    payment.method === 'cash' ? 'unpaid' : 'paid',
-                    paymentProofPath,
-                    payment.referenceNumber || null,
-                    shipping.method || null,
-                    order.notes || null
-                ];
-
-                db.query(orderSql, orderValues, async (err, orderResult) => {
-                    if (err) {
-                        return db.rollback(() => {
-                            console.error('❌ Insert order error:', err.message);
-                            res.status(500).json({ error: "Failed to create order: " + err.message });
-                        });
-                    }
-
-                    const orderId = orderResult.insertId;
-                    console.log(`✅ Order created with ID: ${orderId}`);
-
-                    console.log('\n📦 STEP 4: Adding order items...');
+            Promise.all(stockCheckPromises)
+                .then(() => {
+                    console.log('\n🔒 STEP 2: Reserving stock...');
                     
-                    const orderItemSql = `
-                        INSERT INTO order_items (
-                            order_id, product_id, product_name, product_variant,
-                            price, quantity, subtotal
-                        ) VALUES ?
+                    const reserveStockPromises = items.map((item, idx) => {
+                        return new Promise((resolve, reject) => {
+                            const reserveSql = `
+                                UPDATE product 
+                                SET product_reservedstock = product_reservedstock + ?
+                                WHERE product_id = ?
+                            `;
+                            
+                            console.log(`  Reserving ${item.quantity} units of product ID ${item.id}`);
+                            
+                            connection.query(reserveSql, [item.quantity, item.id], (err, result) => {
+                                if (err) {
+                                    console.error(`  ❌ Reserve error for item ${idx + 1}:`, err.message);
+                                    return reject(err);
+                                }
+                                console.log(`  ✅ Reserved ${item.quantity} units`);
+                                resolve(result);
+                            });
+                        });
+                    });
+
+                    return Promise.all(reserveStockPromises);
+                })
+                .then(() => {
+                    console.log('\n📝 STEP 3: Creating order record...');
+                    
+                    const orderNumber = `ORD-${Date.now()}`;
+                    const customer = order.customer || {};
+                    const customerName = (customer.name || 'Guest').trim();
+                    const customerEmail = (customer.email || '').trim() || null;
+                    const customerPhone = (customer.contact || '').trim() || null;
+                    const customerAddress = (customer.address || '').trim() || null;
+
+                    const orderSql = `
+                        INSERT INTO orders (
+                            order_number, order_type, user_id, 
+                            customer_name, customer_email, customer_phone, customer_address,
+                            subtotal, shipping_fee, total, 
+                            status, payment_method, payment_status, payment_proof, payment_reference,
+                            shipping_method, order_notes
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     `;
 
-                    const itemValues = items.map(item => [
-                        orderId,
-                        item.id,
-                        item.name,
-                        item.selectedVariant ? JSON.stringify(item.selectedVariant) : null,
-                        item.price,
-                        item.quantity,
-                        item.price * item.quantity
-                    ]);
+                    const shipping = order.shipping || {};
+                    const payment = order.payment || {};
+                    const subtotal = order.total - (shipping.fee || 0);
+                    
+                    const orderValues = [
+                        orderNumber,
+                        order.type || 'online',
+                        order.userId || null,
+                        customerName,
+                        customerEmail,
+                        customerPhone,
+                        customerAddress,
+                        subtotal,
+                        shipping.fee || 0,
+                        order.total,
+                        'pending',
+                        payment.method || 'cash',
+                        payment.method === 'cash' ? 'unpaid' : 'paid',
+                        paymentProofPath,
+                        payment.referenceNumber || null,
+                        shipping.method || null,
+                        order.notes || null
+                    ];
 
-                    db.query(orderItemSql, [itemValues], (err) => {
+                    connection.query(orderSql, orderValues, async (err, orderResult) => {
                         if (err) {
-                            return db.rollback(() => {
-                                console.error('❌ Insert items error:', err.message);
-                                res.status(500).json({ error: "Failed to add items: " + err.message });
+                            return connection.rollback(() => {
+                                connection.release();
+                                console.error('❌ Insert order error:', err.message);
+                                res.status(500).json({ error: "Failed to create order: " + err.message });
                             });
                         }
 
-                        console.log(`✅ Added ${items.length} items`);
+                        const orderId = orderResult.insertId;
+                        console.log(`✅ Order created with ID: ${orderId}`);
 
-                        const activitySql = `
-                            INSERT INTO activity (activity, user, type, timestamp, details) 
-                            VALUES (?, ?, ?, NOW(), ?)
+                        console.log('\n📦 STEP 4: Adding order items...');
+                        
+                        const orderItemSql = `
+                            INSERT INTO order_items (
+                                order_id, product_id, product_name, product_variant,
+                                price, quantity, subtotal
+                            ) VALUES ?
                         `;
 
-                        db.query(activitySql, [
-                            'Created Order',
-                            customerEmail || customerName,
-                            'order',
-                            `Order: ${orderNumber}, Total: ₱${order.total}, Status: pending (stock reserved)`
-                        ], (err) => {
-                            if (err) console.error('⚠️ Activity log error:', err.message);
+                        const itemValues = items.map(item => [
+                            orderId,
+                            item.id,
+                            item.name,
+                            item.selectedVariant ? JSON.stringify(item.selectedVariant) : null,
+                            item.price,
+                            item.quantity,
+                            item.price * item.quantity
+                        ]);
 
-                            db.commit(async(err) => {
-                                if (err) {
-                                    return db.rollback(() => {
-                                        console.error('❌ Commit error:', err.message);
-                                        res.status(500).json({ error: "Commit failed: " + err.message });
-                                    });
-                                }
+                        connection.query(orderItemSql, [itemValues], (err) => {
+                            if (err) {
+                                return connection.rollback(() => {
+                                    connection.release();
+                                    console.error('❌ Insert items error:', err.message);
+                                    res.status(500).json({ error: "Failed to add items: " + err.message });
+                                });
+                            }
 
-                                console.log('\n========================================');
-                                console.log('✅ ORDER COMPLETE - STOCK RESERVED:', orderNumber);
-                                console.log('========================================\n');
-                                
-                                const invoiceData = {
-                                    orderNumber: orderNumber,
-                                    orderType: order.type || 'online',
-                                    customer: {
-                                        name: customerName,
-                                        email: customerEmail,
-                                        phone: customerPhone,
-                                        address: customerAddress
-                                    },
-                                    items: items,
-                                    total: order.total,
-                                    status: 'pending',
-                                    timestamp: new Date().toISOString(),
-                                    payment: {
-                                        method: payment.method,
-                                        status: payment.method === 'cash' ? 'unpaid' : 'paid'
-                                    },
-                                    shipping: shipping
-                                };
+                            console.log(`✅ Added ${items.length} items`);
 
-                                // Generate invoice PDF
-                                const invoicePath = `public/uploads/invoice-${orderNumber}.pdf`;
-                                try {
-                                    await generateInvoicePDF(invoiceData, invoicePath);
-                                    console.log('📄 Invoice PDF generated');
-                                    
-                                    // Send invoice email if customer has email
-                                    if (customerEmail) {
-                                        await sendInvoiceEmail(invoiceData, invoicePath);
+                            const activitySql = `
+                                INSERT INTO activity (activity, user, type, timestamp, details) 
+                                VALUES (?, ?, ?, NOW(), ?)
+                            `;
+
+                            connection.query(activitySql, [
+                                'Created Order',
+                                customerEmail || customerName,
+                                'order',
+                                `Order: ${orderNumber}, Total: ₱${order.total}, Status: pending (stock reserved)`
+                            ], (err) => {
+                                if (err) console.error('⚠️ Activity log error:', err.message);
+
+                                connection.commit((err) => {
+                                    if (err) {
+                                        return connection.rollback(() => {
+                                            connection.release();
+                                            console.error('❌ Commit error:', err.message);
+                                            res.status(500).json({ error: "Commit failed: " + err.message });
+                                        });
                                     }
-                                } catch (error) {
-                                    console.error('⚠️ Invoice generation/email error:', error);
-                                    // Don't fail the order if invoice fails
-                                }
 
-                                return res.json({ 
-                                    success: true,
-                                    orderId: orderNumber,
-                                    orderNumber: orderNumber,
-                                    orderType: order.type || 'online',
-                                    customer: {
-                                        name: customerName,
-                                        username: customerName,
-                                        email: customerEmail,
-                                        phone: customerPhone,
-                                        address: customerAddress
-                                    },
-                                    items: items,
-                                    total: order.total,
-                                    status: 'pending',
-                                    timestamp: new Date().toISOString(),
-                                    date: new Date().toISOString(),
-                                    payment: {
-                                        method: payment.method,
-                                        status: payment.method === 'cash' ? 'unpaid' : 'paid'
-                                    },
-                                    shipping: shipping,
-                                    notes: order.notes,
-                                    paymentProof: paymentProofPath
+                                    connection.release();
+
+                                    console.log('\n========================================');
+                                    console.log('✅ ORDER COMPLETE - STOCK RESERVED:', orderNumber);
+                                    console.log('========================================\n');
+                                    
+                                    const invoiceData = {
+                                        orderNumber: orderNumber,
+                                        orderType: order.type || 'online',
+                                        customer: {
+                                            name: customerName,
+                                            email: customerEmail,
+                                            phone: customerPhone,
+                                            address: customerAddress
+                                        },
+                                        items: items,
+                                        total: order.total,
+                                        status: 'pending',
+                                        timestamp: new Date().toISOString(),
+                                        payment: {
+                                            method: payment.method,
+                                            status: payment.method === 'cash' ? 'unpaid' : 'paid'
+                                        },
+                                        shipping: shipping
+                                    };
+
+                                    // Generate invoice PDF
+                                    const invoicePath = `public/uploads/invoice-${orderNumber}.pdf`;
+                                    try {
+                                        generateInvoicePDF(invoiceData, invoicePath)
+                                            .then(() => {
+                                                console.log('📄 Invoice PDF generated');
+                                                
+                                                // Send invoice email if customer has email
+                                                if (customerEmail) {
+                                                    return sendInvoiceEmail(invoiceData, invoicePath);
+                                                }
+                                            })
+                                            .catch(error => {
+                                                console.error('⚠️ Invoice generation/email error:', error);
+                                                // Don't fail the order if invoice fails
+                                            });
+                                    } catch (error) {
+                                        console.error('⚠️ Invoice generation/email error:', error);
+                                        // Don't fail the order if invoice fails
+                                    }
+
+                                    return res.json({ 
+                                        success: true,
+                                        orderId: orderNumber,
+                                        orderNumber: orderNumber,
+                                        orderType: order.type || 'online',
+                                        customer: {
+                                            name: customerName,
+                                            username: customerName,
+                                            email: customerEmail,
+                                            phone: customerPhone,
+                                            address: customerAddress
+                                        },
+                                        items: items,
+                                        total: order.total,
+                                        status: 'pending',
+                                        timestamp: new Date().toISOString(),
+                                        date: new Date().toISOString(),
+                                        payment: {
+                                            method: payment.method,
+                                            status: payment.method === 'cash' ? 'unpaid' : 'paid'
+                                        },
+                                        shipping: shipping,
+                                        notes: order.notes,
+                                        paymentProof: paymentProofPath
+                                    });
                                 });
                             });
                         });
                     });
-                });
-            })
-            .catch(err => {
-                return db.rollback(() => {
-                    console.error('\n========================================');
-                    console.error('❌ OPERATION FAILED');
-                    console.error('Error:', err.message);
-                    console.error('Stack:', err.stack);
-                    console.error('========================================\n');
-                    
-                    res.status(400).json({ 
-                        error: err.message,
-                        type: 'stock_unavailable'
+                })
+                .catch(err => {
+                    connection.rollback(() => {
+                        connection.release();
+                        console.error('\n========================================');
+                        console.error('❌ OPERATION FAILED');
+                        console.error('Error:', err.message);
+                        console.error('Stack:', err.stack);
+                        console.error('========================================\n');
+                        
+                        res.status(400).json({ 
+                            error: err.message,
+                            type: 'stock_unavailable'
+                        });
                     });
                 });
-            });
+        });
     });
 });
 
@@ -757,154 +778,169 @@ app.post('/add-order', (req, res) => {
         return res.status(400).json({ error: "No items in order" });
     }
     
-    db.beginTransaction((err) => {
+    // Get a connection from the pool for transaction
+    db.getConnection((err, connection) => {
         if (err) {
-            console.error('Transaction error:', err);
-            return res.status(500).json({ error: "Transaction failed" });
+            console.error('Connection error:', err);
+            return res.status(500).json({ error: "Database connection failed" });
         }
-        
-        const orderNumber = order.orderId || `ORD-${Date.now()}`;
-        const cashierName = order.cashierName || 'Cashier';
-        
-        const subtotal = order.items.reduce((sum, item) => 
-            sum + (parseFloat(item.price) * parseInt(item.quantity)), 0
-        );
-        
-        const orderSql = `
-            INSERT INTO orders (
-                order_number, order_type, user_id,
-                customer_name, customer_email, customer_phone, customer_address,
-                subtotal, shipping_fee, total,
-                status, payment_method, payment_status,
-                shipping_method, order_notes, cashier_name
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `;
-        
-        const orderValues = [
-            orderNumber,
-            'in-store',
-            null,
-            cashierName,
-            null,
-            null,
-            null,
-            subtotal,
-            0,
-            order.total || subtotal,
-            order.status || 'completed',
-            order.paymentMethod || 'cash',
-            'paid',
-            null,
-            order.notes || null,
-            cashierName
-        ];
-        
-        db.query(orderSql, orderValues, (err, orderResult) => {
+
+        connection.beginTransaction((err) => {
             if (err) {
-                return db.rollback(() => {
-                    console.error('Order insert error:', err);
-                    res.status(500).json({ error: "Failed to create order", details: err.message });
-                });
+                connection.release();
+                console.error('Transaction error:', err);
+                return res.status(500).json({ error: "Transaction failed" });
             }
             
-            const orderId = orderResult.insertId;
+            const orderNumber = order.orderId || `ORD-${Date.now()}`;
+            const cashierName = order.cashierName || 'Cashier';
             
-            const orderItemSql = `
-                INSERT INTO order_items (
-                    order_id, product_id, product_name, product_variant,
-                    price, quantity, subtotal
-                ) VALUES ?
+            const subtotal = order.items.reduce((sum, item) => 
+                sum + (parseFloat(item.price) * parseInt(item.quantity)), 0
+            );
+            
+            const orderSql = `
+                INSERT INTO orders (
+                    order_number, order_type, user_id,
+                    customer_name, customer_email, customer_phone, customer_address,
+                    subtotal, shipping_fee, total,
+                    status, payment_method, payment_status,
+                    shipping_method, order_notes, cashier_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `;
             
-            const itemValues = order.items.map(item => [
-                orderId,
-                item.id || item.product_id,
-                item.name || item.product_name,
-                item.variant ? JSON.stringify(item.variant) : null,
-                item.price,
-                item.quantity,
-                item.price * item.quantity
-            ]);
+            const orderValues = [
+                orderNumber,
+                'in-store',
+                null,
+                cashierName,
+                null,
+                null,
+                null,
+                subtotal,
+                0,
+                order.total || subtotal,
+                order.status || 'completed',
+                order.paymentMethod || 'cash',
+                'paid',
+                null,
+                order.notes || null,
+                cashierName
+            ];
             
-            db.query(orderItemSql, [itemValues], (err) => {
+            connection.query(orderSql, orderValues, (err, orderResult) => {
                 if (err) {
-                    return db.rollback(() => {
-                        console.error('Order items insert error:', err);
-                        res.status(500).json({ error: "Failed to add order items", details: err.message });
+                    return connection.rollback(() => {
+                        connection.release();
+                        console.error('Order insert error:', err);
+                        res.status(500).json({ error: "Failed to create order", details: err.message });
                     });
                 }
                 
-                const orderStatus = order.status || 'completed';
+                const orderId = orderResult.insertId;
                 
-                if (orderStatus === 'completed') {
-                    let updateCount = 0;
-                    let hasError = false;
-                    
-                    order.items.forEach(item => {
-                        const productId = item.id || item.product_id;
-                        const quantity = item.quantity;
-                        
-                        const updateSql = `
-                            UPDATE product 
-                            SET 
-                                product_totalstock = product_totalstock - ?,
-                                product_totalsold = product_totalsold + ?
-                            WHERE product_id = ?
-                        `;
-                        
-                        db.query(updateSql, [quantity, quantity, productId], (err) => {
-                            if (hasError) return;
-                            
-                            if (err) {
-                                hasError = true;
-                                return db.rollback(() => {
-                                    console.error('Stock update error:', err);
-                                    res.status(500).json({ error: "Stock update failed", details: err.message });
-                                });
-                            }
-                            
-                            updateCount++;
-                            
-                            if (updateCount === order.items.length && !hasError) {
-                                completeOrder();
-                            }
+                const orderItemSql = `
+                    INSERT INTO order_items (
+                        order_id, product_id, product_name, product_variant,
+                        price, quantity, subtotal
+                    ) VALUES ?
+                `;
+                
+                const itemValues = order.items.map(item => [
+                    orderId,
+                    item.id || item.product_id,
+                    item.name || item.product_name,
+                    item.variant ? JSON.stringify(item.variant) : null,
+                    item.price,
+                    item.quantity,
+                    item.price * item.quantity
+                ]);
+                
+                connection.query(orderItemSql, [itemValues], (err) => {
+                    if (err) {
+                        return connection.rollback(() => {
+                            connection.release();
+                            console.error('Order items insert error:', err);
+                            res.status(500).json({ error: "Failed to add order items", details: err.message });
                         });
-                    });
-                } else {
-                    completeOrder();
-                }
-                
-                function completeOrder() {
-                    const activitySql = `
-                        INSERT INTO activity (activity, user, type, timestamp, details)
-                        VALUES (?, ?, ?, NOW(), ?)
-                    `;
+                    }
                     
-                    db.query(activitySql, [
-                        'Created In-Store Order',
-                        cashierName,
-                        'order',
-                        `Order: ${orderNumber}, Total: ₱${order.total || subtotal}, Status: ${orderStatus}`
-                    ], (err) => {
-                        if (err) console.error('Activity log error:', err);
+                    const orderStatus = order.status || 'completed';
+                    
+                    if (orderStatus === 'completed') {
+                        let updateCount = 0;
+                        let hasError = false;
                         
-                        db.commit((err) => {
-                            if (err) {
-                                return db.rollback(() => {
-                                    console.error('Commit error:', err);
-                                    res.status(500).json({ error: "Commit failed", details: err.message });
-                                });
-                            }
+                        order.items.forEach(item => {
+                            const productId = item.id || item.product_id;
+                            const quantity = item.quantity;
                             
-                            res.json({
-                                success: true,
-                                orderId: orderNumber,
-                                orderNumber: orderNumber,
-                                message: 'Order created successfully'
+                            const updateSql = `
+                                UPDATE product 
+                                SET 
+                                    product_totalstock = product_totalstock - ?,
+                                    product_totalsold = product_totalsold + ?
+                                WHERE product_id = ?
+                            `;
+                            
+                            connection.query(updateSql, [quantity, quantity, productId], (err) => {
+                                if (hasError) return;
+                                
+                                if (err) {
+                                    hasError = true;
+                                    return connection.rollback(() => {
+                                        connection.release();
+                                        console.error('Stock update error:', err);
+                                        res.status(500).json({ error: "Stock update failed", details: err.message });
+                                    });
+                                }
+                                
+                                updateCount++;
+                                
+                                if (updateCount === order.items.length && !hasError) {
+                                    completeOrder();
+                                }
                             });
                         });
-                    });
-                }
+                    } else {
+                        completeOrder();
+                    }
+                    
+                    function completeOrder() {
+                        const activitySql = `
+                            INSERT INTO activity (activity, user, type, timestamp, details)
+                            VALUES (?, ?, ?, NOW(), ?)
+                        `;
+                        
+                        connection.query(activitySql, [
+                            'Created In-Store Order',
+                            cashierName,
+                            'order',
+                            `Order: ${orderNumber}, Total: ₱${order.total || subtotal}, Status: ${orderStatus}`
+                        ], (err) => {
+                            if (err) console.error('Activity log error:', err);
+                            
+                            connection.commit((err) => {
+                                if (err) {
+                                    return connection.rollback(() => {
+                                        connection.release();
+                                        console.error('Commit error:', err);
+                                        res.status(500).json({ error: "Commit failed", details: err.message });
+                                    });
+                                }
+                                
+                                connection.release();
+                                
+                                res.json({
+                                    success: true,
+                                    orderId: orderNumber,
+                                    orderNumber: orderNumber,
+                                    message: 'Order created successfully'
+                                });
+                            });
+                        });
+                    }
+                });
             });
         });
     });
