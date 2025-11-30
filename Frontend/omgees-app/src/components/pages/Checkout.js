@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { API_HOST } from '../../config';
 import Gcash from '../images/GcashQR.jpg';
 /* eslint-disable no-unused-vars */
 
@@ -44,7 +45,6 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
   const [stockWarnings, setStockWarnings] = useState([]);
   
   // Resolve image path saved by multer / stored in DB
-  const API_HOST = `${API_HOST}`;
   const getImageSrc = (img) => {
     if (!img) return 'https://via.placeholder.com/150';
     if (typeof img === 'string' && img.startsWith('http')) return img;
@@ -378,7 +378,7 @@ const handleSubmit = async () => {
       }
 
       console.log('🚀 Sending to backend...');
-      const response = await fetch('api/online-order', {
+      const response = await fetch(`${API_HOST}/online-order`, {
         method: 'POST',
         body: formData
       });
