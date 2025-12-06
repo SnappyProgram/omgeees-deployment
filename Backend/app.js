@@ -284,23 +284,24 @@ const generateInvoicePDF = require('./generateInvoice');
 
 // Signup endpoint
 app.post('/signup', (req, res) => {
-    const sql = "INSERT INTO users (`fullname`, `email`, `contact`, `user_created`, `user_lastlogin` , `address`, `password`, `user_type`, `status`) VALUES (?)";
+    const sql = "INSERT INTO users (`fullname`, `email`, `contact`, `user_created`, `user_lastlogin`, `address`, `password`, `user_type`, `status`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
     const values = [
         req.body.name,
         req.body.email,
         req.body.phone,
-        req.body.user_created || new Date(),
-        req.body.user_lastlogin || new Date(),
+        new Date(),
+        new Date(),
         req.body.address,
         req.body.password,
         req.body.user_type || 'customer',
         req.body.status || 'active'
     ];
-    db.query(sql, [values], (err, data) => {
+    db.query(sql, values, (err, data) => {
         if (err) {
-            return res.json("Error");
+            console.error('❌ Signup error:', err);
+            return res.status(500).json({ success: false, error: 'Registration failed', details: err.message });
         }
-        return res.json(data);
+        return res.json({ success: true, message: 'User registered successfully', data: data });
     });
 });
 
