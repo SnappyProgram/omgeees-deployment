@@ -1990,11 +1990,9 @@ app.post('/save-delivery-info', (req, res) => {
     } = req.body;
 
     if (!order_id || !courier_service || !tracking_number) {
-        console.error('❌ Missing required delivery fields');
-        return res.status(400).json({ success: false, error: 'Missing required delivery information' });
+        return res.status(400).json({ error: 'Missing required delivery information' });
     }
 
-    // Try to use delivery_fee column if it exists, otherwise use notes column
     const sql = `
         INSERT INTO delivery_info (
             order_id,
@@ -2027,56 +2025,12 @@ app.post('/save-delivery-info', (req, res) => {
 
     db.query(sql, values, (err, result) => {
         if (err) {
-            console.error('❌ Save delivery info error:', err.message);
-            
-            // If delivery_fee column doesn't exist, try with notes column as fallback
-            if (err.message.includes('Unknown column')) {
-                const fallbackSql = `
-                    INSERT INTO delivery_info (
-                        order_id,
-                        courier_service,
-                        tracking_number,
-                        estimated_delivery,
-                        notes,
-                        booked_by,
-                        booked_at,
-                        created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
-                    ON DUPLICATE KEY UPDATE
-                        courier_service = VALUES(courier_service),
-                        tracking_number = VALUES(tracking_number),
-                        estimated_delivery = VALUES(estimated_delivery),
-                        notes = VALUES(notes),
-                        booked_by = VALUES(booked_by),
-                        booked_at = VALUES(booked_at)
-                `;
-                
-                const fallbackValues = [
-                    order_id,
-                    courier_service,
-                    tracking_number,
-                    estimated_delivery,
-                    `Delivery Fee: ${delivery_fee || 0}`,
-                    booked_by,
-                    booked_at
-                ];
-                
-                db.query(fallbackSql, fallbackValues, (fallbackErr, result) => {
-                    if (fallbackErr) {
-                        console.error('❌ Fallback delivery info error:', fallbackErr.message);
-                        return res.status(500).json({ success: false, error: 'Failed to save delivery information', details: fallbackErr.message });
-                    }
-                    
-                    console.log('✅ Delivery info saved for order (using notes column):', order_id);
-                    res.json({ success: true, message: 'Delivery information saved', order_id: order_id });
-                });
-            } else {
-                return res.status(500).json({ success: false, error: 'Failed to save delivery information', details: err.message });
-            }
-        } else {
-            console.log('✅ Delivery info saved for order:', order_id);
-            res.json({ success: true, message: 'Delivery information saved', order_id: order_id });
+            console.error('❌ Save delivery info error:', err);
+            return res.status(500).json({ error: 'Failed to save delivery information' });
         }
+        
+        console.log('✅ Delivery info saved for order:', order_id);
+        res.json({ success: true, message: 'Delivery information saved' });
     });
 });
 
