@@ -10,25 +10,20 @@ function DeliverInventory() {
   const [deliveryNote, setDeliveryNote] = useState('');
   const [deliveryDate, setDeliveryDate] = useState(new Date().toISOString().split('T')[0]);
 
-  const { inventory = [], isLoading, refreshInventory } = useInventory(true);
+  const { inventory, isLoading, refreshInventory } = useInventory(true);
 
-  // Safely get unique suppliers from inventory
-  const suppliers = inventory && inventory.length > 0 
-    ? [...new Set(inventory.map(p => p.supplier || 'Unknown'))]
-    : [];
+  // Get unique suppliers from inventory
+  const suppliers = [...new Set(inventory.map(p => p.supplier))];
 
-  // Filter products with safety checks
-  const filteredProducts = inventory && Array.isArray(inventory)
-    ? inventory.filter(product => {
-        if (!product) return false;
-        const matchesSearch = (product.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-                             (product.id || '').toString().includes(searchQuery);
-        const matchesSupplier = supplierFilter === 'all' || product.supplier === supplierFilter;
-        const isActive = product.status === 'active';
-        
-        return matchesSearch && matchesSupplier && isActive;
-      })
-    : [];
+  // Filter products
+  const filteredProducts = inventory.filter(product => {
+    const matchesSearch = product.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                         product.id.toString().includes(searchQuery);
+    const matchesSupplier = supplierFilter === 'all' || product.supplier === supplierFilter;
+    const isActive = product.status === 'active';
+    
+    return matchesSearch && matchesSupplier && isActive;
+  });
 
   // Add product to delivery
   const addToDelivery = (product) => {
@@ -160,7 +155,7 @@ function DeliverInventory() {
                       onChange={(e) => setSupplierFilter(e.target.value)}
                     >
                       <option value="all">All Suppliers</option>
-                      {suppliers && suppliers.length > 0 && suppliers.map(supplier => (
+                      {suppliers.map(supplier => (
                         <option key={supplier} value={supplier}>{supplier}</option>
                       ))}
                     </select>
@@ -174,28 +169,27 @@ function DeliverInventory() {
                       <div className="spinner-border" role="status"></div>
                       <p className="mt-2">Loading products...</p>
                     </div>
-                  ) : filteredProducts && filteredProducts.length > 0 ? (
+                  ) : filteredProducts.length > 0 ? (
                     filteredProducts.map(product => (
                       <div key={product.id} className="card mb-2 shadow-sm">
                         <div className="card-body p-2">
                           <div className="d-flex align-items-center">
                             <img 
-                              src={product.image || 'https://via.placeholder.com/150'} 
-                              alt={product.name || 'Product'}
+                              src={product.image} 
+                              alt={product.name}
                               style={{width: '50px', height: '50px', objectFit: 'cover'}}
                               className="rounded me-3"
-                              onError={(e) => e.target.src = 'https://via.placeholder.com/150'}
                             />
                             <div className="flex-grow-1">
-                              <strong className="d-block">{product.name || 'Unknown'}</strong>
+                              <strong className="d-block">{product.name}</strong>
                               <small className="text-muted">
-                                {product.size || product.variant || 'N/A'} • Current: {product.stock || 0} units
+                                {product.size} • Current: {product.stock} units
                               </small>
                             </div>
                             <button 
                               className="btn btn-sm btn-success"
                               onClick={() => addToDelivery(product)}
-                              disabled={selectedProducts && selectedProducts.find(p => p && p.id === product.id)}
+                              disabled={selectedProducts.find(p => p.id === product.id)}
                             >
                               <i className="fas fa-plus"></i>
                             </button>
@@ -206,7 +200,7 @@ function DeliverInventory() {
                   ) : (
                     <div className="text-center py-5 text-muted">
                       <i className="bi bi-inbox fs-1 d-block mb-3"></i>
-                      <p>{isLoading ? 'Loading...' : 'No products found'}</p>
+                      <p>No products found</p>
                     </div>
                   )}
                 </div>
@@ -264,37 +258,35 @@ function DeliverInventory() {
                 <hr />
 
                 {/* Selected Products */}
-                <h6 className="mb-3">Products to Receive ({selectedProducts ? selectedProducts.length : 0})</h6>
+                <h6 className="mb-3">Products to Receive ({selectedProducts.length})</h6>
                 <div style={{maxHeight: '300px', overflowY: 'auto'}}>
-                  {selectedProducts && selectedProducts.length > 0 ? (
+                  {selectedProducts.length > 0 ? (
                     selectedProducts.map(product => (
-                      product && (
-                        <div key={product.id} className="card mb-2">
-                          <div className="card-body p-2">
-                            <div className="d-flex align-items-center gap-2">
-                              <div className="flex-grow-1">
-                                <strong className="d-block small">{product.name || 'Unknown'}</strong>
-                                <small className="text-muted">{product.size || product.variant || 'N/A'}</small>
-                              </div>
-                              <input 
-                                type="number"
-                                className="form-control form-control-sm"
-                                style={{width: '80px'}}
-                                value={product.inboundQuantity || 0}
-                                onChange={(e) => updateInboundQuantity(product.id, e.target.value)}
-                                min="0"
-                                placeholder="Qty"
-                              />
-                              <button 
-                                className="btn btn-sm btn-outline-danger"
-                                onClick={() => removeFromDelivery(product.id)}
-                              >
-                                <i className="fas fa-times"></i>
-                              </button>
+                      <div key={product.id} className="card mb-2">
+                        <div className="card-body p-2">
+                          <div className="d-flex align-items-center gap-2">
+                            <div className="flex-grow-1">
+                              <strong className="d-block small">{product.name}</strong>
+                              <small className="text-muted">{product.size}</small>
                             </div>
+                            <input 
+                              type="number"
+                              className="form-control form-control-sm"
+                              style={{width: '80px'}}
+                              value={product.inboundQuantity}
+                              onChange={(e) => updateInboundQuantity(product.id, e.target.value)}
+                              min="0"
+                              placeholder="Qty"
+                            />
+                            <button 
+                              className="btn btn-sm btn-outline-danger"
+                              onClick={() => removeFromDelivery(product.id)}
+                            >
+                              <i className="fas fa-times"></i>
+                            </button>
                           </div>
                         </div>
-                      )
+                      </div>
                     ))
                   ) : (
                     <div className="text-center py-4 text-muted">
@@ -359,13 +351,13 @@ function DeliverInventory() {
                       </tr>
                     </thead>
                     <tbody>
-                      {selectedProducts && selectedProducts.filter(p => p && p.inboundQuantity > 0).map(product => (
+                      {selectedProducts.filter(p => p.inboundQuantity > 0).map(product => (
                         <tr key={product.id}>
-                          <td>{product.name || 'Unknown'}</td>
-                          <td>{product.size || product.variant || 'N/A'}</td>
-                          <td className="text-end">{product.stock || 0}</td>
+                          <td>{product.name}</td>
+                          <td>{product.size}</td>
+                          <td className="text-end">{product.stock}</td>
                           <td className="text-end text-success"><strong>+{product.inboundQuantity}</strong></td>
-                          <td className="text-end"><strong>{(product.stock || 0) + (product.inboundQuantity || 0)}</strong></td>
+                          <td className="text-end"><strong>{product.stock + product.inboundQuantity}</strong></td>
                         </tr>
                       ))}
                     </tbody>

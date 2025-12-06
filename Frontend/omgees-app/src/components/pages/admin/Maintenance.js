@@ -81,7 +81,7 @@ function DeliverInventory() {
       for (const product of validProducts) {
         const newStock = product.stock + product.inboundQuantity;
         
-        await fetch('http://localhost:5000/re-stock', {
+        await fetch(`${API_HOST}/re-stock`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -93,7 +93,7 @@ function DeliverInventory() {
         });
 
         // Log activity
-        await fetch('http://localhost:5000/activity-log', {
+        await fetch(`${API_HOST}/activity-log`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

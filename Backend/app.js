@@ -2367,22 +2367,7 @@ app.put('/order/:orderId/mark-received', (req, res) => {
 
 // ========== ROOT ROUTE ==========
 app.get('/', (req, res) => {
-    res.json({
-        status: 'ok',
-        service: 'OMGees Backend API',
-        version: '1.0.0',
-        environment: process.env.NODE_ENV || 'development',
-        timestamp: new Date().toISOString(),
-        endpoints: {
-            auth: ['/signup', '/login'],
-            orders: ['/online-order', '/add-order', '/manage-orders', '/customer/:userId/orders', '/order/:orderId/status', '/generate-invoice/:orderId'],
-            inventory: ['/inventory', '/add-product', '/re-stock', '/update-stock', '/archive-product/:productId', '/restore-product/:productId'],
-            email: ['/send-verification-code', '/verify-code'],
-            admin: ['/reports', '/add-users', '/activity-log', '/activity'],
-            suppliers: ['/suppliers', '/suppliers/:supplierName/products', '/supplier-list', '/suppliers/:supplierName/stats'],
-            delivery: ['/save-delivery-info', '/get-delivery-info/:orderId', '/update-delivery-status']
-        }
-    });
+    res.json({ message: 'OMGees Bakery Supplies Backend is running.' });
 });
 
 // Health check endpoint
