@@ -1993,6 +1993,10 @@ app.post('/save-delivery-info', (req, res) => {
         return res.status(400).json({ error: 'Missing required delivery information' });
     }
 
+    // Convert ISO datetime string to MySQL DATETIME format (YYYY-MM-DD HH:MM:SS)
+    const formattedBookedAt = booked_at ? new Date(booked_at).toISOString().slice(0, 19).replace('T', ' ') : new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const formattedEstimatedDelivery = estimated_delivery ? new Date(estimated_delivery).toISOString().slice(0, 19).replace('T', ' ') : null;
+
     const sql = `
         INSERT INTO delivery_info (
             order_id,
@@ -2017,10 +2021,10 @@ app.post('/save-delivery-info', (req, res) => {
         order_id,
         courier_service,
         tracking_number,
-        estimated_delivery,
+        formattedEstimatedDelivery,
         delivery_fee || 0,
         booked_by,
-        booked_at
+        formattedBookedAt
     ];
 
     db.query(sql, values, (err, result) => {
