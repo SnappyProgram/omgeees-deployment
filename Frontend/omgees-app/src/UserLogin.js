@@ -59,12 +59,14 @@ function UserLogin() {
         } else {
           navigate('/');
         }
-      } else {
+      } else if (data.status === "User not found") {
         setError('Invalid email or password.');
+      } else {
+        setError(data.error || 'Invalid email or password.');
       }
     } catch (err) {
       console.error('❌ Login error:', err);
-      setError('Server error. Please try again later.');
+      setError(err.response?.data?.error || 'Server error. Please try again later.');
     }
   };
 
