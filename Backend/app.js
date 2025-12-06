@@ -4,9 +4,10 @@ const express = require("express");
 const mysql = require("mysql2");
 const multer = require('multer');
 const path = require('path');
-const nodemailer = require('nodemailer');
+const { Resend } = require('resend'); 
 const fs = require('fs'); 
 
+const resend = new Resend(process.env.API_KEY);
 
 // Set up multer for file uploads
 const app = express();
@@ -79,80 +80,17 @@ const upload = multer({ storage: storage });
 
 // Email from nodemailer configuration (2-step verification acquired)
 // Optimized for production on Render with Gmail service
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.EMAIL_USER || 'omgeesbakerysupplies@gmail.com',
-    pass: process.env.EMAIL_PASSWORD || 'lmzhncjlchvniulw'
-  }
-});
-
-// Verify email transporter on startup (non-blocking)
-let transporter_ready = false;
-transporter.verify((error, success) => {
-  if (error) {
-    console.warn('⚠️ Email transporter warning:', error.message);
-    console.log('📧 Make sure EMAIL_USER and EMAIL_PASSWORD are set in environment');
-    console.log('📧 Common solutions:');
-    console.log('   1. Use App Password (not regular Gmail password)');
-    console.log('   2. Enable "Less Secure App Access" if using regular password');
-    console.log('   3. Enable 2-Factor Authentication on your Google Account');
-    transporter_ready = false;
-  } else {
-    console.log('✅ Email transporter ready - Gmail connected');
-    transporter_ready = true;
-  }
-});
-
-// Store verification codes temporarily (in production, use Redis or database)
 const verificationCodes = new Map();
-
-// Helper function to send email with retries
-async function sendEmailWithRetry(mailOptions, maxAttempts = 5) {
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        try {
-            console.log(`📨 Sending email (attempt ${attempt}/${maxAttempts})...`);
-            const result = await transporter.sendMail(mailOptions);
-            console.log(`✅ Email sent successfully to: ${mailOptions.to}`);
-            return result;
-        } catch (error) {
-            console.error(`❌ Attempt ${attempt} failed:`, error.message);
-            
-            // Check if we should retry
-            const shouldRetry = 
-                attempt < maxAttempts && (
-                    error.code === 'ETIMEDOUT' || 
-                    error.code === 'ECONNREFUSED' || 
-                    error.code === 'EHOSTUNREACH' ||
-                    error.code === 'ENOTFOUND' ||
-                    error.code === 'ESOCKET' ||
-                    error.response?.code === 421 ||  // Service temporarily unavailable
-                    error.response?.code === 450 ||  // Mailbox unavailable
-                    error.response?.code === 451 ||  // Try again later
-                    error.response?.code === 452     // Insufficient system storage
-                );
-            
-            if (shouldRetry) {
-                // Exponential backoff: 2s, 4s, 8s, 16s, 32s
-                const delayMs = 2000 * Math.pow(2, attempt - 1);
-                console.log(`⏳ Retrying in ${delayMs}ms...`);
-                await new Promise(resolve => setTimeout(resolve, delayMs));
-            } else {
-                // Permanent error, don't retry
-                console.error(`⛔ Permanent error, not retrying:`, error.message);
-                throw error;
-            }
-        }
-    }
-    
-    throw new Error(`Failed to send email after ${maxAttempts} attempts`);
-}
 
 async function sendInvoiceEmail(invoiceData, invoicePath) {
     try {
-        const mailOptions = {
-            from: process.env.EMAIL_USER,
-            to: invoiceData.customer.email,
+        // Read the PDF file as base64
+        const pdfBuffer = fs.readFileSync(invoicePath);
+        const pdfBase64 = pdfBuffer.toString('base64');
+
+        const { data, error } = await resend.emails.send({
+            from: 'OMGees <noreply@omgees.tech>', 
+            to: [invoiceData.customer.email],
             subject: `OMGees - Order Invoice #${invoiceData.orderNumber}`,
             html: `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
@@ -189,15 +127,21 @@ async function sendInvoiceEmail(invoiceData, invoicePath) {
             attachments: [
                 {
                     filename: `Invoice-${invoiceData.orderNumber}.pdf`,
-                    path: invoicePath
+                    content: pdfBase64
                 }
             ]
-        };
+        });
+
+        if (error) {
+            throw new Error(error.message);
+        }
+
+        console.log(`✅ Invoice email sent to: ${invoiceData.customer.email}`);
+        console.log(`📧 Email ID: ${data.id}`);
         
-        await sendEmailWithRetry(mailOptions, 5);
-        console.log(`✅ Invoice email delivered to: ${invoiceData.customer.email}`);
+        return data;
     } catch (error) {
-        console.error('❌ Failed to send invoice email after all retries:', error.message);
+        console.error('❌ Failed to send invoice email:', error.message);
         throw error;
     }
 }
@@ -220,85 +164,70 @@ app.post('/send-verification-code', async (req, res) => {
     // Store code with expiration (10 minutes)
     verificationCodes.set(email, {
         code: code,
-        expires: Date.now() + 10 * 60 * 1000 // 10 minutes
+        expires: Date.now() + 10 * 60 * 1000
     });
     
-    // Email content
-    const mailOptions = {
-        from: process.env.EMAIL_USER,
-        to: email,
-        subject: 'OMGees - Email Verification Code',
-        html: `
-            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-                <div style="text-align: center; margin-bottom: 30px;">
-                    <h1 style="color: #333;">OMGees</h1>
-                </div>
-                
-                <div style="background-color: #f5f5f5; padding: 30px; border-radius: 10px;">
-                    <h2 style="color: #333; margin-bottom: 20px;">Verify Your Email Address</h2>
-                    
-                    <p style="color: #666; font-size: 16px; line-height: 1.5;">
-                        Thank you for registering with OMGees! Please use the verification code below to complete your registration:
-                    </p>
-                    
-                    <div style="background-color: #fff; padding: 20px; border-radius: 5px; text-align: center; margin: 30px 0;">
-                        <h1 style="color: #007bff; font-size: 36px; letter-spacing: 8px; margin: 0;">
-                            ${code}
-                        </h1>
+    try {
+        const { data, error } = await resend.emails.send({
+            from: 'OMGees <noreply@omgees.tech>', 
+            to: [email],
+            subject: 'OMGees - Email Verification Code',
+            html: `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+                    <div style="text-align: center; margin-bottom: 30px;">
+                        <h1 style="color: #333;">OMGees</h1>
                     </div>
                     
-                    <p style="color: #666; font-size: 14px;">
-                        This code will expire in <strong>10 minutes</strong>.
-                    </p>
+                    <div style="background-color: #f5f5f5; padding: 30px; border-radius: 10px;">
+                        <h2 style="color: #333; margin-bottom: 20px;">Verify Your Email Address</h2>
+                        
+                        <p style="color: #666; font-size: 16px; line-height: 1.5;">
+                            Thank you for registering with OMGees! Please use the verification code below to complete your registration:
+                        </p>
+                        
+                        <div style="background-color: #fff; padding: 20px; border-radius: 5px; text-align: center; margin: 30px 0;">
+                            <h1 style="color: #007bff; font-size: 36px; letter-spacing: 8px; margin: 0;">
+                                ${code}
+                            </h1>
+                        </div>
+                        
+                        <p style="color: #666; font-size: 14px;">
+                            This code will expire in <strong>10 minutes</strong>.
+                        </p>
+                        
+                        <p style="color: #666; font-size: 14px;">
+                            If you didn't request this code, please ignore this email.
+                        </p>
+                    </div>
                     
-                    <p style="color: #666; font-size: 14px;">
-                        If you didn't request this code, please ignore this email.
-                    </p>
+                    <div style="text-align: center; margin-top: 30px; color: #999; font-size: 12px;">
+                        <p>© ${new Date().getFullYear()} OMGees. All rights reserved.</p>
+                    </div>
                 </div>
-                
-                <div style="text-align: center; margin-top: 30px; color: #999; font-size: 12px;">
-                    <p>© ${new Date().getFullYear()} OMGees. All rights reserved.</p>
-                </div>
-            </div>
-        `
-    };
-    
-    try {
-        await sendEmailWithRetry(mailOptions, 5);
+            `
+        });
+
+        if (error) {
+            throw new Error(error.message);
+        }
+
         console.log(`✅ Verification code sent to: ${email}`);
+        console.log(`📧 Email ID: ${data.id}`);
+        
         res.json({ 
             success: true, 
             message: 'Verification code sent successfully' 
         });
     } catch (error) {
-        console.error('❌ Email send error:', error.message);
-        console.error('Error code:', error.code);
-        
-        // Return user-friendly error
-        if (error.response?.code === 535) {
-            return res.status(400).json({
-                success: false,
-                message: 'Email service authentication failed. Please contact support.',
-                error: 'AUTH_FAILED'
-            });
-        } else if (error.code === 'ETIMEDOUT' || error.code === 'ECONNREFUSED') {
-            return res.status(503).json({
-                success: false,
-                message: 'Email service temporarily unavailable. Please try again in a moment.',
-                error: 'SERVICE_UNAVAILABLE'
-            });
-        }
-        
-        // Generic error response
-        return res.status(500).json({
-            success: false,
-            message: 'Failed to send verification code. Please try again.',
-            error: error.message
+        console.error('❌ Email send error:', error);
+        res.status(500).json({ 
+            message: 'Failed to send verification code',
+            error: error.message 
         });
     }
 });
 
-// Verify the code
+// Verify the code (no changes needed)
 app.post('/verify-code', (req, res) => {
     const { email, code } = req.body;
     
@@ -321,7 +250,6 @@ app.post('/verify-code', (req, res) => {
         });
     }
     
-    // Check expiration
     if (Date.now() > storedData.expires) {
         console.log('❌ Code expired');
         verificationCodes.delete(email);
@@ -331,10 +259,9 @@ app.post('/verify-code', (req, res) => {
         });
     }
     
-    // Verify code
     if (storedData.code === code) {
         console.log('✅ Code verified successfully');
-        verificationCodes.delete(email); // Remove code after successful verification
+        verificationCodes.delete(email);
         return res.json({ 
             valid: true, 
             message: 'Email verified successfully' 
@@ -351,6 +278,7 @@ app.post('/verify-code', (req, res) => {
 // ========== INVOICE GENERATION ==========
 
 const generateInvoicePDF = require('./generateInvoice');
+
 
 // ========== USER AUTHENTICATION ==========
 
@@ -2178,9 +2106,9 @@ app.post('/send-delivery-notification', async (req, res) => {
             minute: '2-digit'
         });
 
-        const mailOptions = {
-            from: 'omgeesbakerysupplies@gmail.com',
-            to: customer_email,
+        const { data, error } = await resend.emails.send({
+            from: 'OMGees <noreply@omgees.tech>', 
+            to: [customer_email],
             subject: `OMGees - Your Order is Out for Delivery! 📦`,
             html: `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
@@ -2190,8 +2118,7 @@ app.post('/send-delivery-notification', async (req, res) => {
                     
                     <div style="background-color: #f5f5f5; padding: 30px; border-radius: 10px;">
                         <h2 style="color: #1b3eefff; margin-bottom: 20px;">
-                            <i style="display: inline; margin-right: 10px;">📦</i>
-                            Your Order is Out for Delivery!
+                            📦 Your Order is Out for Delivery!
                         </h2>
                         
                         <p style="color: #666; font-size: 16px; line-height: 1.5;">
@@ -2249,21 +2176,25 @@ app.post('/send-delivery-notification', async (req, res) => {
                     </div>
                 </div>
             `
-        };
+        });
 
-        await transporter.sendMail(mailOptions);
+        if (error) {
+            throw new Error(error.message);
+        }
+
         console.log(`✅ Delivery notification sent to: ${customer_email}`);
+        console.log(`📧 Email ID: ${data.id}`);
         
         res.json({ success: true, message: 'Notification email sent' });
     } catch (error) {
         console.error('❌ Email send error:', error);
         res.status(500).json({ 
-            success: false,
             error: 'Failed to send notification email',
             details: error.message
         });
     }
 });
+
 
 // Get delivery information for an order
 app.get('/delivery-info/:orderId', (req, res) => {
