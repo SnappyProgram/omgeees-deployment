@@ -153,7 +153,8 @@ function UserRegister() {
         }, 2000);
       }
     } catch (err) {
-      setError('Server error. Please try again later.');
+      console.error('🔴 Registration catch error:', err);
+      setError('Server error. Please try again later. Check console for details.');
     } finally {
       setLoading(false);
     }
