@@ -143,8 +143,8 @@ function UserRegister() {
 
       const data = await response.json();
       
-      if (data === "Error") {
-        setError('Registration failed. Please try again.');
+      if (!response.ok || !data.success) {
+        setError(data.error || data.message || 'Registration failed. Please try again.');
       } else {
         setSuccess('Account created successfully!');
         setStep('success');
