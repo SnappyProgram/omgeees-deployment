@@ -390,23 +390,35 @@ const handleSubmit = async () => {
       }
 
       console.log('🚀 Sending to backend...');
+      console.log('📍 API_HOST:', API_HOST);
+      console.log('📍 Full URL:', `${API_HOST}/online-order`);
+      
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
+      
       const response = await fetch(`${API_HOST}/online-order`, {
         method: 'POST',
-        body: formData
+        body: formData,
+        signal: controller.signal
       });
       
+      clearTimeout(timeoutId);
+      
       const responseText = await response.text();
+      console.log('📡 Response status:', response.status);
       console.log('📡 Response:', responseText);
       
       let result;
       try {
         result = JSON.parse(responseText);
       } catch (e) {
-        throw new Error('Invalid server response');
+        console.error('Failed to parse response:', responseText);
+        throw new Error(`Invalid server response: ${responseText.substring(0, 100)}`);
       }
       
       if (!response.ok) {
-        throw new Error(result.error || `Server error (${response.status})`);
+        const errorMsg = result.error || result.message || `Server error (${response.status})`;
+        throw new Error(errorMsg);
       }
       
       if (!result.success) {
@@ -435,8 +447,16 @@ const handleSubmit = async () => {
       }, 1000);
       
     } catch (err) {
-      console.error('❌ Error:', err);
-      alert(`❌ Order Failed\n\n${err.message}\n\nPlease try again or contact support.`);
+      console.error('❌ Error details:', err);
+      
+      let errorMessage = err.message;
+      if (err.message.includes('Failed to fetch')) {
+        errorMessage = 'Cannot connect to server. Please check:\n• Your internet connection\n• The server is running\n\nAPI URL: ' + API_HOST;
+      } else if (err.message.includes('AbortError')) {
+        errorMessage = 'Request timeout (30s). Server is not responding. Please try again.';
+      }
+      
+      alert(`❌ Order Failed\n\n${errorMessage}\n\nPlease try again or contact support.`);
     }
   };
   
