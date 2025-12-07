@@ -419,11 +419,21 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
             
             const stockCheckPromises = items.map((item, idx) => {
                 return new Promise((resolve, reject) => {
-                    console.log(`  Checking item ${idx + 1}: ID=${item.id}, Qty=${item.quantity}`);
+                    console.log(`  Checking item ${idx + 1}: ID=${item.id}, Qty=${item.quantity}, Price=${item.price}`);
                     
                     if (!item.id) {
                         console.error(`  ❌ Item ${idx + 1} has no ID!`, item);
                         return reject(new Error(`Item "${item.name}" is missing product ID`));
+                    }
+                    
+                    if (!item.price || parseFloat(item.price) <= 0) {
+                        console.error(`  ❌ Item ${idx + 1} has invalid price: ${item.price}`);
+                        return reject(new Error(`Item "${item.name}" has invalid price`));
+                    }
+                    
+                    if (!item.quantity || parseInt(item.quantity) <= 0) {
+                        console.error(`  ❌ Item ${idx + 1} has invalid quantity: ${item.quantity}`);
+                        return reject(new Error(`Item "${item.name}" has invalid quantity`));
                     }
                     
                     const checkSql = `
@@ -432,6 +442,7 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
                             product_name,
                             product_totalstock,
                             product_reservedstock,
+                            product_price,
                             (product_totalstock - product_reservedstock) as available_stock
                         FROM product 
                         WHERE product_id = ?

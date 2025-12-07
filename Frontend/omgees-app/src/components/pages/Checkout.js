@@ -187,11 +187,15 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
 };
 
   const getSubtotal = () => {
-    return activeCartItems.reduce((total, item) => total + (item.price * item.quantity), 0);
+    return activeCartItems.reduce((total, item) => {
+      const price = parseFloat(item.price || 0);
+      const quantity = parseInt(item.quantity || 1);
+      return total + (price * quantity);
+    }, 0);
   };
 
   const getTotalPrice = () => {
-    return getSubtotal() + shippingInfo.fee;
+    return getSubtotal() + (parseFloat(shippingInfo.fee) || 0);
   };
 
   // Updated quantity handler for direct input
@@ -302,6 +306,14 @@ function Checkout({ cartItems = [], onUpdateCart, onOrderComplete, user }) {
 
 const handleSubmit = async () => {
   console.log('=== FINAL ORDER SUBMISSION ===');
+  
+  // Validate all items have valid prices
+  const invalidPriceItems = activeCartItems.filter(item => !item.price || parseFloat(item.price) <= 0);
+  if (invalidPriceItems.length > 0) {
+    alert('⚠️ Some items have invalid pricing information.\n\nPlease remove these items and try again:\n' + 
+      invalidPriceItems.map(item => `• ${item.name || item.product_name}`).join('\n'));
+    return;
+  }
   
   // Final stock validation before submission
   const isStockValid = await validateStockFromBackend();
