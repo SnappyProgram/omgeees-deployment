@@ -1498,6 +1498,17 @@ app.post('/add-product', upload.single('product_image'), (req, res) => {
     // If no base_product_id provided, generate one based on product_name
     const finalBaseProductId = base_product_id || Math.floor(Math.random() * 10000);
 
+    // Convert ISO date to MySQL DATETIME format (YYYY-MM-DD HH:MM:SS)
+    let formattedDate = null;
+    if (last_restocked) {
+        try {
+            formattedDate = new Date(last_restocked).toISOString().slice(0, 19).replace('T', ' ');
+        } catch (e) {
+            console.error('Date parsing error:', e);
+            formattedDate = null;
+        }
+    }
+
     const sql = "INSERT INTO product (`base_product_id`, `product_name`, `product_category`, `product_variant`, `product_totalstock`, `product_totalsold`, `product_description`, `product_supplier`, `product_price`, `product_status`, `last_restocked`, `product_image`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     const values = [
         finalBaseProductId,
@@ -1510,7 +1521,7 @@ app.post('/add-product', upload.single('product_image'), (req, res) => {
         product_supplier,
         parseFloat(product_price),
         product_status || 'active',
-        last_restocked || null,
+        formattedDate,
         product_image
     ];
     
