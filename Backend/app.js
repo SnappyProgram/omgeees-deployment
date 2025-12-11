@@ -1479,16 +1479,28 @@ app.post('/add-product', upload.single('product_image'), (req, res) => {
         last_restocked
     } = req.body;
 
+    console.log('📥 Add product request received');
+    console.log('Request body:', {
+        product_name,
+        product_category,
+        product_supplier,
+        product_price,
+        product_image: req.file ? req.file.filename : 'no file'
+    });
+
     const product_image = req.file ? `/uploads/${req.file.filename}` : null;
 
     // Validate required fields
-    if (!product_name || !product_category || !product_supplier || product_price === undefined) {
-        return res.status(400).json({ error: 'Missing required fields' });
+    if (!product_name || !product_category || !product_supplier || product_price === undefined || product_price === '') {
+        return res.status(400).json({ error: 'Missing required fields: product_name, product_category, product_supplier, product_price' });
     }
+
+    // If no base_product_id provided, generate one based on product_name
+    const finalBaseProductId = base_product_id || Math.floor(Math.random() * 10000);
 
     const sql = "INSERT INTO product (`base_product_id`, `product_name`, `product_category`, `product_variant`, `product_totalstock`, `product_totalsold`, `product_description`, `product_supplier`, `product_price`, `product_status`, `last_restocked`, `product_image`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     const values = [
-        base_product_id || null,
+        finalBaseProductId,
         product_name,
         product_category,
         product_variant || null,
@@ -1501,12 +1513,16 @@ app.post('/add-product', upload.single('product_image'), (req, res) => {
         last_restocked || null,
         product_image
     ];
+    
+    console.log('🔧 Insert values:', values);
+    
     db.query(sql, values, (err, data) => {
         if(err) {
             console.error('❌ Add product error:', err);
+            console.error('SQL Error details:', err.message, err.code, err.sqlState);
             return res.status(500).json({ error: "Failed to add product", details: err.message });
         }
-        console.log('✅ Product added successfully');
+        console.log('✅ Product added successfully, ID:', data.insertId);
         return res.json({ success: true, product_id: data.insertId });
     });
 });

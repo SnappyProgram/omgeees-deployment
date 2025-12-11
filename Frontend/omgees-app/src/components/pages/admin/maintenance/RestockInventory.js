@@ -148,9 +148,12 @@ const AddProductModal = () => {
       });
       const data = await res.json();
       
-      if (data && !data.error) {
+      console.log('Response status:', res.status);
+      console.log('Response data:', data);
+      
+      if (res.ok && (data.success || data.product_id)) {
         setShowAddModal(false);
-        alert('Product added successfully!');
+        alert('✅ Product added successfully!');
         
         // Reset form
         setFormData({
@@ -174,11 +177,13 @@ const AddProductModal = () => {
           await onProductAdded();
         }
       } else {
-        alert('Failed to add product');
+        const errorMsg = data.error || 'Failed to add product';
+        console.error('❌ Add product failed:', errorMsg, data.details);
+        alert(`Failed to add product: ${errorMsg}`);
       }
     } catch (err) {
       console.error('Error adding product:', err);
-      alert('Error adding product');
+      alert(`Error: ${err.message}`);
     }
   };
 
