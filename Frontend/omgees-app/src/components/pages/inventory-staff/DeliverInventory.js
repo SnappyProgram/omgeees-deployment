@@ -1,5 +1,5 @@
 import React, { useState} from 'react';
-import useInventory from '../../hooks/useInventory';
+import useInventory from '../../../components/hooks/useInventory';
 import { API_HOST } from '../../../config';
 
 function DeliverInventory() {
