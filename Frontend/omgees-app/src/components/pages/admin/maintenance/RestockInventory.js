@@ -573,7 +573,7 @@ const AddProductModal = () => {
     const archiveProductByBaseId = async (baseProductId) => {
       try {
         const response = await axios.put(
-          `http://localhost:5000/archive-product/${baseProductId}`,
+          `${API_HOST}/archive-product/${baseProductId}`,
           { archiveAll: true, baseProductId }
         );
         
@@ -589,7 +589,7 @@ const AddProductModal = () => {
     const restoreProductByBaseId = async (baseProductId) => {
       try {
         const response = await axios.put(
-          `http://localhost:5000/restore-product/${baseProductId}`,
+          `${API_HOST}/restore-product/${baseProductId}`,
           { restoreAll: true, baseProductId }
         );
         
