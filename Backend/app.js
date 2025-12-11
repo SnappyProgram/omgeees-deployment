@@ -141,7 +141,7 @@ async function sendInvoiceEmail(invoiceData, invoicePath) {
         
         return data;
     } catch (error) {
-        console.error('❌ Failed to send invoice email:', error.message);
+        console.error('Failed to send invoice email:', error.message);
         throw error;
     }
 }
@@ -219,7 +219,7 @@ app.post('/send-verification-code', async (req, res) => {
             message: 'Verification code sent successfully' 
         });
     } catch (error) {
-        console.error('❌ Email send error:', error);
+        console.error('Email send error:', error);
         res.status(500).json({ 
             message: 'Failed to send verification code',
             error: error.message 
@@ -243,7 +243,7 @@ app.post('/verify-code', (req, res) => {
     const storedData = verificationCodes.get(email);
     
     if (!storedData) {
-        console.log('❌ No code found for email');
+        console.log('No code found for email');
         return res.json({ 
             valid: false, 
             message: 'No verification code found. Please request a new code.' 
@@ -251,7 +251,7 @@ app.post('/verify-code', (req, res) => {
     }
     
     if (Date.now() > storedData.expires) {
-        console.log('❌ Code expired');
+        console.log('Code expired');
         verificationCodes.delete(email);
         return res.json({ 
             valid: false, 
@@ -267,7 +267,7 @@ app.post('/verify-code', (req, res) => {
             message: 'Email verified successfully' 
         });
     } else {
-        console.log('❌ Invalid code');
+        console.log('Invalid code');
         return res.json({ 
             valid: false, 
             message: 'Invalid verification code. Please try again.' 
@@ -298,7 +298,7 @@ app.post('/signup', (req, res) => {
     ];
     db.query(sql, values, (err, data) => {
         if (err) {
-            console.error('❌ Signup error:', err);
+            console.error('Signup error:', err);
             return res.status(500).json({ success: false, error: 'Registration failed', details: err.message });
         }
         return res.json({ success: true, message: 'User registered successfully', data: data });
@@ -364,7 +364,7 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
     let order;
     try {
         if (!req.body.orderData) {
-            console.error('❌ Missing orderData');
+            console.error('Missing orderData');
             return res.status(400).json({ error: "Missing order data" });
         }
         
@@ -388,14 +388,14 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
         }
         
     } catch (e) {
-        console.error('❌ Parse error:', e.message);
+        console.error('Parse error:', e.message);
         console.error('Stack:', e.stack);
         return res.status(400).json({ error: "Invalid order format: " + e.message });
     }
 
     let items = order.items;
     if (!Array.isArray(items) || items.length === 0) {
-        console.error('❌ No items in order');
+        console.error('No items in order');
         return res.status(400).json({ error: "No items in order" });
     }
 
@@ -404,14 +404,14 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
     // Get a connection from the pool for transaction
     db.getConnection((err, connection) => {
         if (err) {
-            console.error('❌ Connection error:', err.message);
+            console.error('Connection error:', err.message);
             return res.status(500).json({ error: "Database connection failed: " + err.message });
         }
 
         connection.beginTransaction((err) => {
             if (err) {
                 connection.release();
-                console.error('❌ Transaction error:', err.message);
+                console.error('Transaction error:', err.message);
                 return res.status(500).json({ error: "Transaction failed: " + err.message });
             }
 
@@ -422,17 +422,17 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
                     console.log(`  Checking item ${idx + 1}: ID=${item.id}, Qty=${item.quantity}, Price=${item.price}`);
                     
                     if (!item.id) {
-                        console.error(`  ❌ Item ${idx + 1} has no ID!`, item);
+                        console.error(`  Item ${idx + 1} has no ID!`, item);
                         return reject(new Error(`Item "${item.name}" is missing product ID`));
                     }
                     
                     if (!item.price || parseFloat(item.price) <= 0) {
-                        console.error(`  ❌ Item ${idx + 1} has invalid price: ${item.price}`);
+                        console.error(`  Item ${idx + 1} has invalid price: ${item.price}`);
                         return reject(new Error(`Item "${item.name}" has invalid price`));
                     }
                     
                     if (!item.quantity || parseInt(item.quantity) <= 0) {
-                        console.error(`  ❌ Item ${idx + 1} has invalid quantity: ${item.quantity}`);
+                        console.error(`  Item ${idx + 1} has invalid quantity: ${item.quantity}`);
                         return reject(new Error(`Item "${item.name}" has invalid quantity`));
                     }
                     
@@ -450,12 +450,12 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
                     
                     connection.query(checkSql, [item.id], (err, result) => {
                         if (err) {
-                            console.error(`  ❌ SQL Error for item ${idx + 1}:`, err.message);
+                            console.error(`  SQL Error for item ${idx + 1}:`, err.message);
                             return reject(err);
                         }
                         
                         if (result.length === 0) {
-                            console.error(`  ❌ Product not found: ID=${item.id}`);
+                            console.error(`  Product not found: ID=${item.id}`);
                             return reject(new Error(`Product not found: ${item.name} (ID: ${item.id})`));
                         }
                         
@@ -465,7 +465,7 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
                         console.log(`  ✅ ${product.product_name}: Total=${product.product_totalstock}, Reserved=${product.product_reservedstock}, Available=${availableStock}, Requested=${item.quantity}`);
                         
                         if (availableStock < item.quantity) {
-                            console.error(`  ❌ Insufficient stock!`);
+                            console.error(`  Insufficient stock!`);
                             return reject(new Error(
                                 `Insufficient stock for ${product.product_name}. ` +
                                 `Available: ${availableStock}, Requested: ${item.quantity}`
@@ -493,7 +493,7 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
                             
                             connection.query(reserveSql, [item.quantity, item.id], (err, result) => {
                                 if (err) {
-                                    console.error(`  ❌ Reserve error for item ${idx + 1}:`, err.message);
+                                    console.error(`  Reserve error for item ${idx + 1}:`, err.message);
                                     return reject(err);
                                 }
                                 console.log(`  ✅ Reserved ${item.quantity} units`);
@@ -548,16 +548,14 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
                         order.notes || null
                     ];
 
-                    connection.query(orderSql, orderValues, async (err, orderResult) => {
-                        if (err) {
-                            return connection.rollback(() => {
-                                connection.release();
-                                console.error('❌ Insert order error:', err.message);
-                                res.status(500).json({ error: "Failed to create order: " + err.message });
-                            });
-                        }
-
-                        const orderId = orderResult.insertId;
+                        connection.query(orderSql, orderValues, async (err, orderResult) => {
+                            if (err) {
+                                return connection.rollback(() => {
+                                    connection.release();
+                                    console.error('Insert order error:', err.message);
+                                    res.status(500).json({ error: "Failed to create order: " + err.message });
+                                });
+                            }                        const orderId = orderResult.insertId;
                         console.log(`✅ Order created with ID: ${orderId}`);
 
                         console.log('\n📦 STEP 4: Adding order items...');
@@ -583,7 +581,7 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
                             if (err) {
                                 return connection.rollback(() => {
                                     connection.release();
-                                    console.error('❌ Insert items error:', err.message);
+                                    console.error('Insert items error:', err.message);
                                     res.status(500).json({ error: "Failed to add items: " + err.message });
                                 });
                             }
@@ -607,7 +605,7 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
                                     if (err) {
                                         return connection.rollback(() => {
                                             connection.release();
-                                            console.error('❌ Commit error:', err.message);
+                                            console.error('Commit error:', err.message);
                                             res.status(500).json({ error: "Commit failed: " + err.message });
                                         });
                                     }
@@ -693,7 +691,7 @@ app.post('/online-order', upload.single('paymentProof'), (req, res) => {
                     connection.rollback(() => {
                         connection.release();
                         console.error('\n========================================');
-                        console.error('❌ OPERATION FAILED');
+                        console.error('OPERATION FAILED');
                         console.error('Error:', err.message);
                         console.error('Stack:', err.stack);
                         console.error('========================================\n');
@@ -1483,26 +1481,33 @@ app.post('/add-product', upload.single('product_image'), (req, res) => {
 
     const product_image = req.file ? `/uploads/${req.file.filename}` : null;
 
-    const sql = "INSERT INTO product (`base_product_id`, `product_name`, `product_category`, `product_variant`, `product_totalstock`, `product_totalsold`, `product_description`, `product_supplier`, `product_price`, `product_status`, `last_restocked`, `product_image`) VALUES (?)";
+    // Validate required fields
+    if (!product_name || !product_category || !product_supplier || product_price === undefined) {
+        return res.status(400).json({ error: 'Missing required fields' });
+    }
+
+    const sql = "INSERT INTO product (`base_product_id`, `product_name`, `product_category`, `product_variant`, `product_totalstock`, `product_totalsold`, `product_description`, `product_supplier`, `product_price`, `product_status`, `last_restocked`, `product_image`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     const values = [
-        base_product_id,
+        base_product_id || null,
         product_name,
         product_category,
-        product_variant,
-        product_totalstock,
-        product_totalsold,
-        product_description,
+        product_variant || null,
+        parseInt(product_totalstock) || 0,
+        parseInt(product_totalsold) || 0,
+        product_description || '',
         product_supplier,
-        product_price,
-        product_status,
+        parseFloat(product_price),
+        product_status || 'active',
         last_restocked || null,
         product_image
     ];
-    db.query(sql, [values], (err, data) => {
+    db.query(sql, values, (err, data) => {
         if(err) {
-            return res.json("Error");
+            console.error('❌ Add product error:', err);
+            return res.status(500).json({ error: "Failed to add product", details: err.message });
         }
-        return res.json(data);
+        console.log('✅ Product added successfully');
+        return res.json({ success: true, product_id: data.insertId });
     });
 });
 
